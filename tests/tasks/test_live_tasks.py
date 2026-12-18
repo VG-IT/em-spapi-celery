@@ -31,7 +31,7 @@ def fresh_jobs(monkeypatch):
   live_tasks._jobs.clear()
 
 
-def task_self(hostname='live-offer-worker@mi01eu', bot=True):
+def task_self(hostname='offer-worker@mi01eu', bot=True):
   self = mock.MagicMock()
   self.cfg = CFG
   self.request.hostname = hostname
@@ -54,7 +54,7 @@ class Stats:
 def test_task_names_and_options_match_the_dispatcher():
   offer = app.tasks['live_offer_check_spapi']
   fill = app.tasks['spapi_catalog_fill']
-  assert (offer.acks_late, offer.ignore_result, offer.rate_limit) == (False, True, '6/m')
+  assert (offer.acks_late, offer.ignore_result, offer.rate_limit) == (False, True, '30/m')
   assert (fill.acks_late, fill.ignore_result, fill.rate_limit) == (False, True, '1/s')
 
 
@@ -77,9 +77,9 @@ def test_auth_error_alerts_and_stops_the_worker():
   with mock.patch.object(live_tasks, 'build_processor', return_value=processor), \
        mock.patch.object(app.control, 'broadcast') as broadcast:
     assert run(live_offer_check_spapi, self, 'UK', []) is None
-  broadcast.assert_called_once_with('shutdown', destination=['live-offer-worker@mi01eu'])
+  broadcast.assert_called_once_with('shutdown', destination=['offer-worker@mi01eu'])
   text = self.bot.send_message.call_args[0][1]
-  assert text.startswith('[LiveOfferCheckAuth] Host: live-offer-worker@mi01eu')
+  assert text.startswith('[LiveOfferCheckAuth] Host: offer-worker@mi01eu')
 
 
 def test_failure_without_telegram_is_only_logged():

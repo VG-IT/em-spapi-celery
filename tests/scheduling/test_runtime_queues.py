@@ -47,13 +47,15 @@ class WorkerQueueRuntimeTest(unittest.TestCase):
       settings = get_worker_settings('offer')
     self.assertEqual('SpapiSingleItemOfferUpdate_US', settings['queues'])
 
-  def test_live_offer_queues_follow_bulk_offer_queues_only(self):
+  def test_offer_worker_binds_the_single_queue_with_all_its_priorities(self):
+    # Live offer checks arrive on SpapiSingleItemOfferUpdate_<MP>:1; the worker
+    # binds the base name and Kombu reads every priority list of it.
     env = {
-      'CELERY_OFFER_QUEUES': 'SpapiItemOffersUpdate_UK,SpapiSingleItemOfferUpdate_UK,SpapiSingleItemOfferUpdate_DE',
+      'CELERY_OFFER_QUEUES': 'SpapiItemOffersUpdate_UK,SpapiSingleItemOfferUpdate_UK:1',
     }
     with mock.patch.dict(os.environ, env, clear=True):
-      settings = get_worker_settings('live_offer')
-    self.assertEqual('LiveOfferCheck_UK', settings['queues'])
+      settings = get_worker_settings('offer')
+    self.assertEqual('SpapiItemOffersUpdate_UK,SpapiSingleItemOfferUpdate_UK', settings['queues'])
 
 
 if __name__ == '__main__':

@@ -41,7 +41,13 @@ class FakeClient:
     return {"recorded": len(offers), "events": 1, "ignored": [{"index": 0, "error": "x"}]}
 
 
-def test_reports_rows_in_chunks_of_at_most_500_with_origin_bulk():
+def test_origin_is_set_by_the_caller():
+  client = FakeClient()
+  SourceOfferReporter(client, origin="bulk").report("us", {"B000000001": in_stock("B000000001")})
+  assert [origin for _, origin in client.calls] == ["bulk"]
+
+
+def test_reports_rows_in_chunks_of_at_most_500_with_origin_live():
   offers = {f"B{i:09d}": in_stock(f"B{i:09d}") for i in range(1203)}
   offers["B999999999"] = missing("B999999999")
   offers["B999999998"] = no_offers("B999999998")
@@ -49,7 +55,7 @@ def test_reports_rows_in_chunks_of_at_most_500_with_origin_bulk():
   stats = SourceOfferReporter(client).report("us", offers)
 
   assert [len(rows) for rows, _ in client.calls] == [500, 500, 204]
-  assert {origin for _, origin in client.calls} == {"bulk"}
+  assert {origin for _, origin in client.calls} == {"live"}
   assert stats == {"fetched": 1205, "reported": 1204, "recorded": 1204, "events": 3, "ignored": 3}
   last = client.calls[-1][0][-1]
   assert (last["source_product_id"], last["availability"], "price" in last) == ("B999999998", "oos", False)

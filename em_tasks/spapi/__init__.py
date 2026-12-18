@@ -219,12 +219,15 @@ class Spapi():
     marketplace_id = marketplaceIdList[marketplace]
 
     sp_products_api = self.get_products_api(marketplace)
+    # The getItemOffers pacer of the process, shared with the live offer checks.
+    from em_tasks.live_offers.providers.spapi import GET_ITEM_OFFERS_PACER
 
     offers = None
     now = datetime.now().strftime('%Y-%m-%dT%H:%M:%S')
     max_retries = 12
     while max_retries > 0:
       try:
+        GET_ITEM_OFFERS_PACER.wait()
         response = sp_products_api.get_item_offers(
           asin, condition, MarketplaceId=marketplace_id)
 

@@ -65,20 +65,21 @@ def setup_cli_logging(logger_name: str, log_basename: str | None = None) -> logg
 
 
 # Worker types run by deploy/bin/run-worker.sh: queue name prefixes (the
-# first one names the type's marketplaces), default concurrency, and for the
-# live workers the bulk type whose marketplaces they serve when their queues
-# are not set.
+# first one names the type's marketplaces), default concurrency, and for
+# catalog fill the bulk type whose marketplaces it serves when its queues are
+# not set.
 WORKER_TYPES = {
   'catalog': {'prefixes': ('SpapiCatalogItemsUpdate_',), 'concurrency': '2'},
-  # Bulk batch offers and single-ASIN offers share the offer worker.
+  # Bulk batch offers, single-ASIN offers and live offer checks (priority 1
+  # on SpapiSingleItemOfferUpdate_<MP>) share the offer worker. Keep it at
+  # concurrency 1: getItemOffersBatch and getItemOffers both allow a burst of 1.
   'offer': {
     'prefixes': ('SpapiItemOffersUpdate_', 'SpapiSingleItemOfferUpdate_'),
     'concurrency': '1',
   },
-  # Live offer checks / catalog fill (em_celery/tasks/live_tasks.py): one
-  # process each; a higher concurrency multiplies the per-process rate limit
-  # on this seller's quota, so the legacy CELERY_CONCURRENCY is not applied.
-  'live_offer': {'prefixes': ('LiveOfferCheck_',), 'concurrency': '1', 'derive_from': 'offer'},
+  # Catalog fill (em_celery/tasks/live_tasks.py): one process; a higher
+  # concurrency multiplies the per-process rate limit on this seller's quota,
+  # so the legacy CELERY_CONCURRENCY is not applied.
   'catalog_fill': {'prefixes': ('SpapiCatalogFill_',), 'concurrency': '1', 'derive_from': 'catalog'},
 }
 _DEFAULT_QUEUES = {
@@ -90,11 +91,12 @@ _DEFAULT_QUEUES = {
 def get_worker_settings(worker_type: str) -> dict[str, str]:
   """Worker queues/concurrency from /etc/conf.d/em_celery environment variables.
 
-  ``live_offer`` / ``catalog_fill`` listen on ``CELERY_LIVE_OFFER_QUEUES`` /
-  ``CELERY_CATALOG_FILL_QUEUES``; unset, they serve the marketplaces of the
-  offer / catalog worker (``SpapiItemOffersUpdate_UK`` → ``LiveOfferCheck_UK``,
-  ``SpapiCatalogItemsUpdate_UK`` → ``SpapiCatalogFill_UK``): the SP-API
-  credentials of this host are the ones for those marketplaces.
+  ``catalog_fill`` listens on ``CELERY_CATALOG_FILL_QUEUES``; unset, it
+  serves the marketplaces of the catalog worker
+  (``SpapiCatalogItemsUpdate_UK`` → ``SpapiCatalogFill_UK``): the SP-API
+  credentials of this host are the ones for those marketplaces. Live offer
+  checks need no worker type of their own: they arrive on the offer worker's
+  ``SpapiSingleItemOfferUpdate_<MP>``.
   """
   if worker_type not in WORKER_TYPES:
     raise ValueError(

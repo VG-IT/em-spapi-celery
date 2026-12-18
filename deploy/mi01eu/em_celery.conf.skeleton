@@ -1,8 +1,8 @@
 # em-spapi-celery worker env — mi01eu (34.57.231.45)
 # systemd: em-spapi-celery-catalog-worker / em-spapi-celery-offer-worker
-#          em-spapi-celery-live-offer-worker / em-spapi-celery-catalog-fill-worker
-#          (live: LiveOfferCheck_* / SpapiCatalogFill_* of the same marketplaces
-#           unless CELERY_LIVE_OFFER_QUEUES / CELERY_CATALOG_FILL_QUEUES are set)
+#          em-spapi-celery-catalog-fill-worker (SpapiCatalogFill_* of the
+#           catalog marketplaces unless CELERY_CATALOG_FILL_QUEUES is set)
+#          Live offer checks: offer worker, SpapiSingleItemOfferUpdate_* priority 1
 # Config: ~/.em_celery/config.ini (Admin user home)
 
 EM_SPAPI_CELERY_LOG_TO_FILE=0
@@ -15,6 +15,7 @@ CELERY_CATALOG_CONCURRENCY=2
 
 # Offer worker — 按实际 legacy 队列名修改（ES=西班牙，不是 SP）
 CELERY_OFFER_QUEUES=SpapiItemOffersUpdate_US,SpapiItemOffersUpdate_UK,SpapiItemOffersUpdate_BE,SpapiItemOffersUpdate_PL,SpapiItemOffersUpdate_ES,SpapiSingleItemOfferUpdate_US,SpapiSingleItemOfferUpdate_UK,SpapiSingleItemOfferUpdate_BE,SpapiSingleItemOfferUpdate_PL,SpapiSingleItemOfferUpdate_ES
-CELERY_OFFER_CONCURRENCY=4
+# 1: getItemOffersBatch and getItemOffers both allow a burst of 1
+CELERY_OFFER_CONCURRENCY=1
 
 BROKER_URL=redis://LEGACY_REDIS_HOST:6379/0

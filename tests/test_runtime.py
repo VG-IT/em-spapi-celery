@@ -11,7 +11,6 @@ ENV = (
   'CELERY_QUEUES', 'CELERY_CONCURRENCY',
   'CELERY_CATALOG_QUEUES', 'CELERY_CATALOG_CONCURRENCY',
   'CELERY_OFFER_QUEUES', 'CELERY_OFFER_CONCURRENCY',
-  'CELERY_LIVE_OFFER_QUEUES', 'CELERY_LIVE_OFFER_CONCURRENCY',
   'CELERY_CATALOG_FILL_QUEUES', 'CELERY_CATALOG_FILL_CONCURRENCY',
 )
 
@@ -32,23 +31,25 @@ def test_bulk_workers_unchanged(monkeypatch):
   assert (catalog['queues'], catalog['concurrency']) == ('SpapiCatalogItemsUpdate_US', '2')
 
 
-def test_live_workers_follow_the_bulk_marketplaces(monkeypatch):
-  monkeypatch.setenv('CELERY_OFFER_QUEUES', 'SpapiItemOffersUpdate_US,SpapiItemOffersUpdate_UK')
+def test_catalog_fill_follows_the_bulk_catalog_marketplaces(monkeypatch):
   monkeypatch.setenv('CELERY_CATALOG_QUEUES', 'SpapiCatalogItemsUpdate_UK:3')
-  monkeypatch.setenv('CELERY_CONCURRENCY', '4')  # legacy: not applied to live workers
-  live = get_worker_settings('live_offer')
-  assert (live['queues'], live['concurrency'], live['node_name']) == (
-    'LiveOfferCheck_US,LiveOfferCheck_UK', '1', 'live-offer-worker@%n')
+  monkeypatch.setenv('CELERY_CONCURRENCY', '4')  # legacy: not applied to catalog fill
   fill = get_worker_settings('catalog_fill')
   assert (fill['queues'], fill['concurrency'], fill['node_name']) == (
     'SpapiCatalogFill_UK', '1', 'catalog-fill-worker@%n')
 
 
-def test_live_workers_explicit_queues(monkeypatch):
-  monkeypatch.setenv('CELERY_LIVE_OFFER_QUEUES', 'LiveOfferCheck_DE')
-  monkeypatch.setenv('CELERY_LIVE_OFFER_CONCURRENCY', '2')
-  live = get_worker_settings('live_offer')
-  assert (live['queues'], live['concurrency']) == ('LiveOfferCheck_DE', '2')
+def test_catalog_fill_explicit_queues(monkeypatch):
+  monkeypatch.setenv('CELERY_CATALOG_FILL_QUEUES', 'SpapiCatalogFill_DE')
+  monkeypatch.setenv('CELERY_CATALOG_FILL_CONCURRENCY', '2')
+  fill = get_worker_settings('catalog_fill')
+  assert (fill['queues'], fill['concurrency']) == ('SpapiCatalogFill_DE', '2')
+
+
+def test_live_offer_checks_have_no_worker_type_of_their_own():
+  # They arrive at priority 1 on the offer worker's SpapiSingleItemOfferUpdate_<MP>.
+  with pytest.raises(ValueError):
+    get_worker_settings('live_offer')
 
 
 def test_combined_legacy_queue_list(monkeypatch):
@@ -59,7 +60,6 @@ def test_combined_legacy_queue_list(monkeypatch):
   assert get_worker_settings('catalog')['queues'] == 'SpapiCatalogItemsUpdate_US'
   assert get_worker_settings('offer')['queues'] == 'SpapiItemOffersUpdate_US,SpapiItemOffersUpdate_ES'
   assert get_worker_settings('catalog_fill')['queues'] == 'SpapiCatalogFill_ES'
-  assert get_worker_settings('live_offer')['queues'] == 'LiveOfferCheck_US,LiveOfferCheck_ES'
 
 
 def test_unknown_type():

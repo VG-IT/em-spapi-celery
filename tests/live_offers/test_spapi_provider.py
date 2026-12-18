@@ -9,14 +9,16 @@ from em_tasks.live_offers.models import (
   UNKNOWN,
   OfferCheck,
   ProviderAuthError,
-  ProviderThrottled,
 )
-from em_tasks.live_offers.providers.spapi import SpapiOfferProvider
+from em_tasks.live_offers.providers.spapi import (
+  GET_ITEM_OFFERS_PACER,
+  RequestPacer,
+  SpapiOfferProvider,
+)
 from tests.live_offers.fixtures import (
   INVALID_ASIN_ERROR,
   THROTTLED_ERROR,
   money,
-  spapi_batch,
   spapi_item,
   spapi_offer,
   spapi_offers_payload,
@@ -24,12 +26,14 @@ from tests.live_offers.fixtures import (
 
 
 class SpApiError(Exception):
-  """Shaped like python-amazon-sp-api SellingApiException (.code, .message)."""
+  """Shaped like python-amazon-sp-api SellingApiException (.code, .message,
+  .error)."""
 
-  def __init__(self, code, message):
+  def __init__(self, code, message, error=None):
     super().__init__(message)
     self.code = code
     self.message = message
+    self.error = error if error is not None else [{"code": str(code), "message": message}]
 
 
 class ApiResponse:
@@ -38,27 +42,41 @@ class ApiResponse:
 
 
 class FakeProductsApi:
-  """Answers getItemOffersBatch from a dict ASIN -> item response, or raises."""
+  """Answers getItemOffers from a dict ASIN -> item response (the shape of a
+  batch item: a non-200 status raises like sp_api does), or raises the queued
+  errors first. There is no getItemOffersBatch."""
 
-  def __init__(self, items=None, bad_asins=(), errors=None):
+  def __init__(self, items=None, errors=None):
     self.items = items or {}
-    self.bad_asins = set(bad_asins)
     self.errors = list(errors or [])
     self.calls = []
 
-  def get_item_offers_batch(self, requests):
-    asins = [r["uri"].split("/")[-2] for r in requests]
-    self.calls.append(asins)
+  def get_item_offers(self, asin, item_condition, **kwargs):
+    self.calls.append((asin, item_condition, kwargs.get("MarketplaceId")))
     if self.errors:
       raise self.errors.pop(0)
-    if self.bad_asins & set(asins):
-      raise SpApiError(
-        400,
-        "Request has an invalid ASIN: {}".format(
-          sorted(self.bad_asins & set(asins))[0]
-        ),
-      )
-    return ApiResponse(spapi_batch(*[self.items[a] for a in asins if a in self.items]))
+    item = self.items.get(asin)
+    if item is None:
+      raise SpApiError(404, "Item not found")
+    status = item["status"]["statusCode"]
+    body = item.get("body") or {}
+    if status != 200:
+      errors = body.get("errors") or []
+      raise SpApiError(status, errors[0]["message"] if errors else "error", errors)
+    return ApiResponse(body.get("payload"))
+
+
+class Clock:
+  def __init__(self):
+    self.now = 100.0
+    self.sleeps = []
+
+  def __call__(self):
+    return self.now
+
+  def sleep(self, seconds):
+    self.sleeps.append(seconds)
+    self.now += seconds
 
 
 def checks(*asins, marketplace="US"):
@@ -68,8 +86,14 @@ def checks(*asins, marketplace="US"):
   ]
 
 
-def provider(api):
-  return SpapiOfferProvider(lambda marketplace: api, sleep=lambda s: None)
+def provider(api, clock=None):
+  clock = clock or Clock()
+  pacer = RequestPacer(sleep=clock.sleep, clock=clock)
+  return SpapiOfferProvider(lambda marketplace: api, sleep=clock.sleep, pacer=pacer)
+
+
+def in_stock_item(asin, price=5.0):
+  return spapi_item(asin, payload=spapi_offers_payload(asin, [spapi_offer(price)]))
 
 
 def test_buy_box_price_wins():
@@ -140,66 +164,85 @@ def test_no_buyable_offers_is_oos():
   assert result.price is None
 
 
-def test_per_item_invalid_asin_is_ended_and_throttle_is_unknown():
+def test_one_get_item_offers_request_per_asin():
+  api = FakeProductsApi({a: in_stock_item(a) for a in ("B000000001", "B000000002")})
+  p = provider(api)
+  results = p.check("de", checks("b000000001", "B000000002", marketplace="DE"))
+  assert [r.availability for r in results] == [IN_STOCK, IN_STOCK]
+  assert api.calls == [
+    ("B000000001", "New", "A1PA6795UKMFR9"),
+    ("B000000002", "New", "A1PA6795UKMFR9"),
+  ]
+  assert p.requests_made == 2
+
+
+def test_requests_are_spaced_two_seconds_apart_across_tasks():
+  clock = Clock()
+  api = FakeProductsApi({a: in_stock_item(a) for a in ("B000000001", "B000000002")})
+  p = provider(api, clock)
+  p.check("US", checks("B000000001"))
+  assert clock.sleeps == []
+  clock.now += 0.5
+  p.check("US", checks("B000000002"))
+  assert clock.sleeps == [1.5]
+
+
+def test_providers_share_the_process_pacer_by_default():
+  p = SpapiOfferProvider(lambda marketplace: None)
+  assert p.pacer is GET_ITEM_OFFERS_PACER and GET_ITEM_OFFERS_PACER.min_interval == 2.0
+
+
+def test_invalid_and_not_found_asins_are_ended_and_other_errors_unknown():
   api = FakeProductsApi(
     {
-      "B0BADBADBA": spapi_item(
-        "B0BADBADBA", status_code=400, errors=INVALID_ASIN_ERROR
+      "B0BADBADBA": spapi_item("B0BADBADBA", status_code=400, errors=INVALID_ASIN_ERROR),
+      "B000000006": spapi_item(
+        "B000000006", status_code=500, errors=[{"code": "InternalFailure", "message": "x"}]
       ),
-      "B000000004": spapi_item("B000000004", status_code=429, errors=THROTTLED_ERROR),
-      "B000000005": spapi_item(
-        "B000000005", status_code=404, errors=[{"code": "NotFound", "message": "x"}]
-      ),
+      "B000000007": in_stock_item("B000000007"),
     }
   )
   results = {
     r.id: r
-    for r in provider(api).check("US", checks("B0BADBADBA", "B000000004", "B000000005"))
+    for r in provider(api).check(
+      "US", checks("B0BADBADBA", "B000000005", "B000000006", "B000000007")
+    )
   }
-  assert results[1].availability == ENDED
-  assert results[2].availability == UNKNOWN and "QuotaExceeded" in results[2].error
-  assert results[2].release and results[2].to_payload()["release"] is True
-  assert not results[1].release and "release" not in results[3].to_payload()
-  assert results[3].availability == ENDED
+  assert results[1].availability == ENDED and results[1].result["reason"] == "invalid_asin"
+  assert results[2].availability == ENDED and results[2].result["reason"] == "not_found"
+  assert results[3].availability == UNKNOWN and "InternalFailure" in results[3].error
+  assert not results[3].release
+  assert results[4].availability == IN_STOCK
 
 
-def test_batch_level_invalid_asin_is_isolated_by_halving():
-  good = ["B00000000{}".format(i) for i in range(1, 8)]
-  items = {
-    a: spapi_item(a, payload=spapi_offers_payload(a, [spapi_offer(5.0)])) for a in good
-  }
-  api = FakeProductsApi(items, bad_asins={"B0BADBADBA"})
-  p = provider(api)
-  results = {r.id: r for r in p.check("US", checks(*good, "B0BADBADBA"))}
-  assert results[8].availability == ENDED
-  assert all(results[i].availability == IN_STOCK for i in range(1, 8))
-  assert p.requests_made == len(api.calls) < 8  # not one call per ASIN
-
-
-def test_more_than_twenty_asins_take_two_requests():
-  asins = ["B{:09d}".format(i) for i in range(21)]
-  items = {
-    a: spapi_item(a, payload=spapi_offers_payload(a, [spapi_offer(5.0)])) for a in asins
-  }
-  api = FakeProductsApi(items)
-  p = provider(api)
-  results = p.check("US", checks(*asins))
-  assert len(results) == 21 and p.requests_made == 2
-  assert [len(c) for c in api.calls] == [20, 1]
-
-
-def test_asin_missing_from_response_stays_unknown():
+def test_throttled_twice_releases_this_and_the_remaining_checks():
   api = FakeProductsApi(
-    {
-      "B000000001": spapi_item(
-        "B000000001", payload=spapi_offers_payload("B000000001", [spapi_offer(5.0)])
-      )
-    }
+    {"B000000001": in_stock_item("B000000001")},
+    errors=[],
   )
-  results = {
-    r.id: r for r in provider(api).check("US", checks("B000000001", "B000000009"))
-  }
-  assert results[2].availability == UNKNOWN
+  p = provider(api)
+  original = api.get_item_offers
+
+  def get_item_offers(asin, condition, **kwargs):
+    if asin == "B000000002":
+      api.calls.append((asin, condition, kwargs.get("MarketplaceId")))
+      raise SpApiError(429, "throttled", THROTTLED_ERROR)
+    return original(asin, condition, **kwargs)
+
+  api.get_item_offers = get_item_offers
+  results = p.check("US", checks("B000000001", "B000000002", "B000000003"))
+  assert [r.availability for r in results] == [IN_STOCK, UNKNOWN, UNKNOWN]
+  assert [r.release for r in results] == [False, True, True]
+  assert [asin for asin, _, _ in api.calls] == ["B000000001", "B000000002", "B000000002"]
+
+
+def test_throttled_once_then_ok():
+  api = FakeProductsApi(
+    {"B000000001": in_stock_item("B000000001")},
+    errors=[SpApiError(429, "throttled")],
+  )
+  [result] = provider(api).check("US", checks("B000000001"))
+  assert result.availability == IN_STOCK and len(api.calls) == 2
 
 
 def test_malformed_asin_is_unknown_without_a_call():
@@ -209,33 +252,17 @@ def test_malformed_asin_is_unknown_without_a_call():
   assert result.availability == UNKNOWN and p.requests_made == 0
 
 
-def test_batch_throttled_twice_raises_throttled():
-  api = FakeProductsApi(
-    errors=[SpApiError(429, "throttled"), SpApiError(429, "throttled")]
-  )
-  with pytest.raises(ProviderThrottled):
-    provider(api).check("US", checks("B000000001"))
-  assert len(api.calls) == 2
-
-
-def test_batch_throttled_once_then_ok():
-  api = FakeProductsApi(
-    {
-      "B000000001": spapi_item(
-        "B000000001", payload=spapi_offers_payload("B000000001", [spapi_offer(5.0)])
-      )
-    },
-    errors=[SpApiError(429, "throttled")],
-  )
-  [result] = provider(api).check("US", checks("B000000001"))
-  assert result.availability == IN_STOCK
-
-
 def test_forbidden_raises_auth_error():
   api = FakeProductsApi(
     errors=[SpApiError(403, "Access to requested resource is denied.")]
   )
   with pytest.raises(ProviderAuthError):
+    provider(api).check("US", checks("B000000001"))
+
+
+def test_network_error_is_raised():
+  api = FakeProductsApi(errors=[ConnectionError("reset")])
+  with pytest.raises(ConnectionError):
     provider(api).check("US", checks("B000000001"))
 
 

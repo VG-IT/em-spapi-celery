@@ -1,7 +1,7 @@
 """Source offer reports: what an SP-API offer refresh saw, sent to em-products.
 
-In em-spapi-celery only the single-ASIN refresh reports (origin ``live``, set by
-the caller); bulk refreshes do not.
+In em-spapi-celery only the single-ASIN refresh reports (origin ``live``);
+bulk refreshes do not.
 
 ``SpapiUpdateItemOffersTask`` writes the fetched offers to Elasticsearch
 (``lowest_offer_listings_<mp>_new``) and then hands the same dict to
@@ -47,7 +47,8 @@ IN_STOCK = "in_stock"
 OOS = "oos"
 ENDED = "ended"
 
-ORIGIN = "bulk"
+# Only single-ASIN refreshes report (em-products accepts bulk or live).
+ORIGIN = "live"
 MAX_ROWS_PER_CALL = 500
 # After a failed report, skip reports for this long, so an em-products outage
 # costs one slow call per process per pause instead of one per task.

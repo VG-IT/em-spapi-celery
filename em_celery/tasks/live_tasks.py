@@ -7,18 +7,24 @@ em-ops queues the work in em-products. The dispatcher of em-celery
 beat in total) claims it and puts each marketplace's rows on that
 marketplace's queues on the shared broker. The workers here call SP-API with
 this host's ``[spapi]`` credentials and post the results straight back to
-em-products. Nothing here talks to em-ops, and nothing shares the bulk
-``SpapiItemOffersUpdate_<MP>`` / ``SpapiCatalogItemsUpdate_<MP>`` queues.
+em-products. Nothing here talks to em-ops.
 
-  LiveOfferCheck_<MP>      live_offer_check_spapi(marketplace, rows)
-  SpapiCatalogFill_<MP>    spapi_catalog_fill(marketplace, rows)
+  SpapiSingleItemOfferUpdate_<MP>:1   live_offer_check_spapi(marketplace, [row])
+  SpapiCatalogFill_<MP>               spapi_catalog_fill(marketplace, rows)
+
+Live offer checks have no queue of their own: each check is one message at
+priority 1 on the single-ASIN offer queue, consumed by the offer worker ahead
+of the default-priority (9) single-ASIN refreshes, and answered with one
+getItemOffers request (never getItemOffersBatch). All getItemOffers requests
+of the process, live checks and single-ASIN refreshes, wait on one pacer (two
+seconds apart).
 
 The dispatcher stays in em-celery; task names and arguments are the same on
 both sides. This project serves Amazon SP-API only (no eBay).
 
-Deploy: systemd units em-spapi-celery-live-offer-worker and
-em-spapi-celery-catalog-fill-worker (deploy/README.md), one process each, so
-a slow catalog fill never delays a price check.
+Deploy: live offer checks run in em-spapi-celery-offer-worker (concurrency
+1); catalog fill in its own unit em-spapi-celery-catalog-fill-worker
+(deploy/README.md).
 
 Config (~/.em_celery/config.ini):
 
@@ -83,10 +89,11 @@ def _build_catalog_processor(task):
   return build_catalog_processor(task.cfg, task.spapi, task.product_service)
 
 
-# Same limit as the bulk offer task (same seller quota). The dispatcher sends
-# about 2 chunks per marketplace and minute.
+# One check (one getItemOffers request) per message: the getItemOffers rate,
+# as for spapi_update_single_item_offer. The provider's pacer keeps the two
+# tasks together at 0.5 requests per second.
 @app.task(base=BaseTask, bind=True, name=LIVE_OFFER_CHECK_TASK, acks_late=False, ignore_result=True,
-          rate_limit='6/m')
+          rate_limit='30/m')
 def live_offer_check_spapi(self, marketplace, rows):
   stats = _job(self, 'offers', _build_offer_processor, 'LiveOfferCheck').run(
     lambda p: p.process('spapi', rows, marketplace=marketplace), host=_host(self))

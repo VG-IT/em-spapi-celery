@@ -2,9 +2,9 @@
 to em-products.
 
 The dispatcher (em-celery ``live_offer_dispatch``) claims checks from
-em-products and puts the SP-API rows of one marketplace on
-``LiveOfferCheck_<MP>`` (that marketplace's SP-API server). Nothing here calls
-em-ops.
+em-products and puts each SP-API row of one marketplace as its own message on
+``SpapiSingleItemOfferUpdate_<MP>`` at priority 1 (that marketplace's SP-API
+server). Nothing here calls em-ops.
 """
 
 from __future__ import annotations

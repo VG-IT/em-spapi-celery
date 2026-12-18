@@ -97,3 +97,22 @@ def test_single_asin_default_fill_is_marked_missing(spapi_module):
 
   assert offers["B000000001"]["missing"] is True
   assert "missing" not in offers["B000000009"]
+
+
+def test_single_asin_request_waits_on_the_shared_get_item_offers_pacer(spapi_module, monkeypatch):
+  from em_tasks.live_offers.providers import spapi as provider_module
+
+  events = []
+  monkeypatch.setattr(
+    provider_module, "GET_ITEM_OFFERS_PACER", types.SimpleNamespace(wait=lambda: events.append("wait"))
+  )
+  spapi = spapi_module.Spapi({})
+  spapi.sp_item_offer_batch_converter = Converter({})
+
+  def get_item_offers(asin, condition, MarketplaceId=None):
+    events.append("request")
+    return types.SimpleNamespace(payload={})
+
+  spapi.get_products_api = lambda marketplace: types.SimpleNamespace(get_item_offers=get_item_offers)
+  spapi.get_item_offers("us", "B000000001", "New")
+  assert events == ["wait", "request"]

@@ -1,9 +1,10 @@
-"""Amazon SP-API provider: getItemOffersBatch, up to 20 ASINs per request.
+"""Amazon SP-API provider: getItemOffers, one ASIN per request.
 
-Reads the raw batch responses instead of em_tasks.spapi.Spapi's converted
-offers, because the converter fills ASINs missing from a response with an
-empty offer list, which would read as out of stock. Each item response here
-carries its own status, so a missing or failed ASIN stays ``unknown``.
+Live checks never use getItemOffersBatch. getItemOffers allows 0.5 requests
+per second with a burst of 1: requests wait for ``GET_ITEM_OFFERS_PACER``, one
+per process, which other getItemOffers callers of the process (the
+single-ASIN refresh of em-spapi-celery) share. Each check gets its own
+answer: a failed ASIN stays ``unknown`` and never reads as out of stock.
 
 Must run on the SP-API server (the credentials only work there).
 """
@@ -11,6 +12,7 @@ Must run on the SP-API server (the credentials only work there).
 from __future__ import annotations
 
 import re
+import threading
 import time
 from typing import Any, Callable, Mapping, Sequence
 
@@ -25,9 +27,8 @@ from em_tasks.live_offers.models import (
 )
 from em_tasks.live_offers.providers.base import OfferProvider
 
-BATCH_SIZE = 20
+MIN_INTERVAL = 2.0  # getItemOffers: 0.5 requests per second, burst 1
 ASIN_RE = re.compile(r"^[A-Z0-9]{10}$")
-ITEM_PATH = "/products/pricing/v0/items/{}/offers"
 
 # Same ids as em_tasks.spapi.marketplaceIdList; repeated so this module does
 # not import sp_api / dropshipping at import time.
@@ -57,6 +58,35 @@ MARKETPLACE_IDS = {
 }
 
 
+class RequestPacer:
+  """Keeps the requests of one process at least ``min_interval`` seconds
+  apart."""
+
+  def __init__(
+    self,
+    min_interval: float = MIN_INTERVAL,
+    sleep: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.monotonic,
+  ):
+    self.min_interval = min_interval
+    self.sleep = sleep
+    self.clock = clock
+    self._last: float | None = None
+    self._lock = threading.Lock()
+
+  def wait(self) -> None:
+    with self._lock:
+      if self._last is not None:
+        wait = self.min_interval - (self.clock() - self._last)
+        if wait > 0:
+          self.sleep(wait)
+      self._last = self.clock()
+
+
+# Shared by every getItemOffers caller of the process.
+GET_ITEM_OFFERS_PACER = RequestPacer()
+
+
 def _status_code(error: Exception) -> int | None:
   code = getattr(error, "code", None)
   try:
@@ -68,6 +98,14 @@ def _status_code(error: Exception) -> int | None:
 def _message(error: Any) -> str:
   message = getattr(error, "message", None)
   return str(message if message is not None else error)
+
+
+def _errors(error: Exception) -> list[Mapping[str, Any]]:
+  """The error list of an sp_api exception (``.error``), else its message."""
+  errors = getattr(error, "error", None)
+  if isinstance(errors, list) and all(isinstance(e, Mapping) for e in errors):
+    return errors
+  return [{"code": _status_code(error), "message": _message(error)}]
 
 
 def _amount(money: Any) -> float | None:
@@ -95,16 +133,19 @@ class SpapiOfferProvider(OfferProvider):
     condition: str = "New",
     throttle_retry_sleep: float = 2.0,
     sleep: Callable[[float], None] = time.sleep,
+    pacer: RequestPacer | None = None,
   ):
     """``products_api_factory(marketplace)`` returns an object with
-    ``get_item_offers_batch(requests)`` (python-amazon-sp-api Products),
-    e.g. ``em_tasks.spapi.Spapi(credentials).get_products_api``.
+    ``get_item_offers(asin, item_condition, MarketplaceId=...)``
+    (python-amazon-sp-api Products), e.g.
+    ``em_tasks.spapi.Spapi(credentials).get_products_api``.
     """
     super().__init__()
     self.products_api_factory = products_api_factory
     self.condition = condition
     self.throttle_retry_sleep = throttle_retry_sleep
     self.sleep = sleep
+    self.pacer = pacer or GET_ITEM_OFFERS_PACER
 
   def check(
     self, marketplace: str, checks: Sequence[OfferCheck]
@@ -117,108 +158,61 @@ class SpapiOfferProvider(OfferProvider):
       ]
 
     results: list[OfferCheckResult] = []
-    valid: list[OfferCheck] = []
-    for check in checks:
-      if ASIN_RE.match(check.source_product_id.upper()):
-        valid.append(check)
-      else:
+    api = None
+    for index, check in enumerate(checks):
+      asin = check.source_product_id.upper()
+      if not ASIN_RE.match(asin):
         results.append(
           OfferCheckResult.unknown(
             check.id, f"malformed ASIN {check.source_product_id!r}"
           )
         )
-
-    for start in range(0, len(valid), BATCH_SIZE):
-      results.extend(self._check_batch(marketplace, valid[start : start + BATCH_SIZE]))
+        continue
+      if api is None:
+        api = self.products_api_factory(marketplace)
+      try:
+        results.append(self._check_one(api, marketplace, check.id, asin))
+      except ProviderThrottled as error:
+        # Stop calling for this task: this and the remaining rows go back
+        # to pending; the results already fetched are kept.
+        results.extend(
+          OfferCheckResult.released(c.id, str(error)) for c in checks[index:]
+        )
+        break
     return results
 
-  def _check_batch(
-    self, marketplace: str, checks: Sequence[OfferCheck]
-  ) -> list[OfferCheckResult]:
-    try:
-      responses = self._request(
-        marketplace, [c.source_product_id.upper() for c in checks]
-      )
-    except _InvalidAsin as error:
-      # One bad ASIN fails the whole request: split until it is isolated
-      # (as on repricer-live-check-fixes), instead of one call per ASIN.
-      if len(checks) > 1:
-        mid = len(checks) // 2
-        return self._check_batch(marketplace, checks[:mid]) + self._check_batch(
-          marketplace, checks[mid:]
-        )
-      return [
-        OfferCheckResult(
-          id=checks[0].id,
-          availability=ENDED,
-          error=str(error),
-          result={"reason": "invalid_asin"},
-        )
-      ]
-
-    by_asin: dict[str, Mapping[str, Any]] = {}
-    for index, item in enumerate(responses):
-      asin = self._response_asin(item)
-      if asin is None and index < len(checks):
-        asin = checks[index].source_product_id.upper()
-      if asin:
-        by_asin[asin] = item
-
-    results = []
-    for check in checks:
-      item = by_asin.get(check.source_product_id.upper())
-      if item is None:
-        results.append(
-          OfferCheckResult.unknown(check.id, "ASIN missing from batch response")
-        )
-      else:
-        results.append(self.parse_item(check.id, item))
-    return results
-
-  def _request(self, marketplace: str, asins: Sequence[str]) -> list[Mapping[str, Any]]:
-    requests = [
-      {
-        "uri": ITEM_PATH.format(asin),
-        "method": "GET",
-        "MarketplaceId": MARKETPLACE_IDS[marketplace],
-        "ItemCondition": self.condition,
-      }
-      for asin in asins
-    ]
-    api = self.products_api_factory(marketplace)
+  def _check_one(
+    self, api: Any, marketplace: str, check_id: int, asin: str
+  ) -> OfferCheckResult:
     for attempt in (1, 2):
+      self.pacer.wait()
       self.requests_made += 1
       try:
-        response = api.get_item_offers_batch(requests)
+        response = api.get_item_offers(
+          asin, self.condition, MarketplaceId=MARKETPLACE_IDS[marketplace]
+        )
         break
       except Exception as error:  # sp_api exceptions carry .code
         code = _status_code(error)
         message = _message(error)
         if code == 403:
           raise ProviderAuthError(f"SP-API forbidden: {message}") from error
-        if code == 400 and "asin" in message.lower():
-          raise _InvalidAsin(message) from error
         if code == 429:
           if attempt == 1:
             self.sleep(self.throttle_retry_sleep)
             continue
           raise ProviderThrottled(f"SP-API throttled: {message}") from error
-        raise
+        if code is None:
+          raise
+        # Same reading as an item status of a batch response.
+        return self.parse_item(
+          check_id,
+          {"status": {"statusCode": code}, "body": {"errors": _errors(error)}},
+        )
     payload = getattr(response, "payload", response)
-    if isinstance(payload, Mapping):
-      payload = payload.get("responses", [])
-    return list(payload or [])
-
-  @staticmethod
-  def _response_asin(item: Mapping[str, Any]) -> str | None:
-    request = item.get("request") or {}
-    asin = request.get("Asin") or request.get("ASIN")
-    if not asin:
-      body_payload = (item.get("body") or {}).get("payload") or {}
-      asin = body_payload.get("ASIN") or (body_payload.get("Identifier") or {}).get(
-        "ASIN"
-      )
-    return str(asin).upper() if asin else None
+    return self.parse_item(
+      check_id, {"status": {"statusCode": 200}, "body": {"payload": payload or {}}}
+    )
 
   @classmethod
   def parse_item(cls, check_id: int, item: Mapping[str, Any]) -> OfferCheckResult:
@@ -332,7 +326,3 @@ class SpapiOfferProvider(OfferProvider):
         "summary_lowest",
       )
     return None, None, None, None
-
-
-class _InvalidAsin(Exception):
-  pass

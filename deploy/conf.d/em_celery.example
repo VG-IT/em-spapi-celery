@@ -10,16 +10,16 @@ ENV=prod
 CELERY_CATALOG_QUEUES=SpapiCatalogItemsUpdate_US,SpapiCatalogItemsUpdate_UK
 CELERY_CATALOG_CONCURRENCY=2
 
-# Offer worker (em-spapi-celery-offer-worker)
+# Offer worker (em-spapi-celery-offer-worker): bulk offers, single-ASIN offers
+# and live offer checks (priority 1 on SpapiSingleItemOfferUpdate_<MP>; list
+# that queue for every marketplace the em-celery dispatcher sends here).
 # burst=1 → concurrency=1; rate_limit=6/m aligns with 0.1 req/s per process
 CELERY_OFFER_QUEUES=SpapiItemOffersUpdate_US,SpapiItemOffersUpdate_UK,SpapiSingleItemOfferUpdate_US,SpapiSingleItemOfferUpdate_UK
 CELERY_OFFER_CONCURRENCY=1
 
-# Live offer check worker (em-spapi-celery-live-offer-worker) and catalog fill
-# worker (em-spapi-celery-catalog-fill-worker). Unset: the marketplaces of the
-# offer / catalog worker above (LiveOfferCheck_US,LiveOfferCheck_UK /
-# SpapiCatalogFill_US,SpapiCatalogFill_UK). Concurrency defaults to 1.
-# CELERY_LIVE_OFFER_QUEUES=LiveOfferCheck_US,LiveOfferCheck_UK
+# Catalog fill worker (em-spapi-celery-catalog-fill-worker). Unset: the
+# marketplaces of the catalog worker above (SpapiCatalogFill_US,
+# SpapiCatalogFill_UK). Concurrency defaults to 1.
 # CELERY_CATALOG_FILL_QUEUES=SpapiCatalogFill_US,SpapiCatalogFill_UK
 
 # Optional legacy single-worker names: CELERY_QUEUES / CELERY_CONCURRENCY

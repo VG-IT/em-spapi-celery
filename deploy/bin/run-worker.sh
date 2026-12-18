@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Start Celery worker; queues/concurrency from /etc/conf.d/em_celery env vars.
-# Usage: run-worker.sh catalog|offer|live_offer|catalog_fill
+# Usage: run-worker.sh catalog|offer|catalog_fill
 set -euo pipefail
 
-WORKER_TYPE="${1:?Usage: $0 catalog|offer|live_offer|catalog_fill}"
+WORKER_TYPE="${1:?Usage: $0 catalog|offer|catalog_fill}"
 case "$WORKER_TYPE" in
-  catalog|offer|live_offer|catalog_fill) ;;
+  catalog|offer|catalog_fill) ;;
   *)
-    echo "worker type must be catalog, offer, live_offer or catalog_fill, got: $WORKER_TYPE" >&2
+    echo "worker type must be catalog, offer or catalog_fill, got: $WORKER_TYPE" >&2
     exit 1
     ;;
 esac
