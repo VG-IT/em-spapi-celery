@@ -25,5 +25,22 @@ password =
 api_token = CHANGEME
 group_chat_id = CHANGEME
 
+# em-products API: live offer checks (offer worker), catalog fill (catalog
+# worker), and source offer reports from the offer worker.
+[em_products]
+base_url = https://CHANGEME
+token = CHANGEME
+
+# Offer worker: report what each single-ASIN offer refresh saw to em-products
+# (contract: source offer events v1, origin live). Bulk refreshes are never
+# reported. On by default; set report_enabled = false to turn it off.
+[source_offers]
+report_enabled = true
+timeout = 5
+
+# Catalog fill (catalog worker), optional.
+[catalog_fill]
+max_retries = 3
+
 [logging]
 level = INFO

@@ -65,6 +65,8 @@ SP-API 使用**令牌桶**：
 
 本项目 `spapi_update_single_item_offer`（由 CLI `spapi_fetch_item_offers` 入队）使用。它是与 `getItemOffersBatch` **独立的 operation**，各占一份 Usage Plan；两者速率配额**不叠加**，但同时消费同一套 `[spapi]` 凭证。
 
+实时报价检查 `live_offer_check_spapi`（em-celery 派单，`SpapiSingleItemOfferUpdate_<MP>` 优先级 0，每条消息 1 个 ASIN）也只用 `getItemOffers`，与单 ASIN 刷新在同一个 offer worker 进程里共用这份配额。两个任务的 Celery `rate_limit` 各是 30/m、互不相干，所以进程内所有 `getItemOffers` 请求再经过同一个节流器 `GET_ITEM_OFFERS_PACER`（`em_tasks/live_offers/providers/spapi.py`），间隔至少 2 秒。
+
 **① 官方配额（Amazon 服务端，全局）**
 
 | 项 | 默认值 | 说明 |
@@ -168,7 +170,7 @@ flowchart LR
 | Catalog | **2/s**（120/min） | rate_limit **2/s** → **2/s 启动** | **是** |
 | Catalog burst | **2** | concurrency=**2** → in-flight ≤ 2 | **是**（单机） |
 
-> batch 与单条是**不同 operation**，速率配额各自独立；但两者跑在同一个 offer 池里，**in-flight 相加**。所以 `CELERY_OFFER_CONCURRENCY>1` 会同时破坏两者的 burst 对齐（见 §8.2）。
+> batch 与单条是**不同 operation**，速率配额各自独立；但两者跑在同一个 offer 池里，**in-flight 相加**。所以 `CELERY_OFFER_CONCURRENCY>1` 会同时破坏两者的 burst 对齐（见 §8.2）。offer worker 因此固定跑 1 个进程：`CELERY_OFFER_CONCURRENCY` 或旧的 `CELERY_CONCURRENCY` 写更大时，`em_celery/runtime.py` 记一条警告并按 1 启动。
 
 ---
 

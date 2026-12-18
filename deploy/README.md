@@ -4,7 +4,7 @@
 - 配置文件：**`~/.em_celery/config.ini`**
 - 日志目录：**`~/.em_celery/logs`**
 - 代码目录：**`/home/Admin/em-spapi-celery`**
-- systemd：**catalog / offer 两个 worker，只消费、不发送**
+- systemd：**catalog / offer 两个 worker**；em-products 的实时报价检查由 offer worker 处理，目录补抓由 catalog worker 处理，都只消费、不发送
 
 ## 目录布局
 
@@ -26,7 +26,7 @@ CELERY_CATALOG_QUEUES=SpapiCatalogItemsUpdate_US,SpapiCatalogItemsUpdate_UK
 CELERY_CATALOG_CONCURRENCY=2
 
 CELERY_OFFER_QUEUES=SpapiItemOffersUpdate_US,SpapiItemOffersUpdate_UK,SpapiSingleItemOfferUpdate_US,SpapiSingleItemOfferUpdate_UK
-CELERY_OFFER_CONCURRENCY=1
+CELERY_OFFER_CONCURRENCY=1   # 写更大也按 1 跑（启动时记一条警告）
 ```
 
 > offer task 的 `rate_limit='6/m'` 是**每进程** 0.1 req/s，所以并发 4 会变成 0.4 req/s，容易触 429。`deploy/conf.d/em_celery.example` 用 `1`；要调高请先看 `docs/SPAPI_RATE_LIMITING.md`。
@@ -50,6 +50,42 @@ sudo systemctl restart em-spapi-celery-catalog-worker em-spapi-celery-offer-work
 2. 队列名写在 `/etc/conf.d/em_celery`（见上）
 
 Sender 继续用旧机器上的 em-celery 工具发任务。
+
+## 实时报价检查与目录补抓（em-products）
+
+em-ops 在 em-products 里排队要检查的报价和要补抓的商品目录。em-celery 的派单进程（`live_dispatch` 队列，全局唯一一个 beat）每分钟领一批，按市场投到共享 Redis 上的队列；本机 worker 用本机 `[spapi]` 凭证调 SP-API，结果直接回写 em-products。派单留在 em-celery。本项目只支持 Amazon SP-API，不处理 eBay。
+
+| 单元 | 队列 | 任务 |
+|------|------|------|
+| `em-spapi-celery-offer-worker` | `SpapiSingleItemOfferUpdate_<MP>`，优先级 0（队列本身的 Redis list，无后缀） | `live_offer_check_spapi`（每条消息 1 个 ASIN，getItemOffers，不用 getItemOffersBatch） |
+| `em-spapi-celery-catalog-worker` | `SpapiCatalogItemsUpdate_<MP>`，优先级 0（队列本身的 Redis list，无后缀） | `spapi_catalog_fill`（每条消息最多 20 个 ASIN，与 bulk catalog 写同一个 `amz_products_api_<mp>_v2` 索引） |
+
+- 实时报价检查没有单独的队列和 worker：派单把每个检查作为一条优先级 0（最高）的消息投到单 ASIN 报价队列，offer worker 先取它们，再取 `:1`–`:9` 的单 ASIN 刷新（本项目的发送器默认 9）。`CELERY_OFFER_QUEUES` 必须包含派单会发来的每个市场的 `SpapiSingleItemOfferUpdate_<MP>`。
+- getItemOffers 配额 0.5 次/秒、burst 1：进程内所有 getItemOffers 请求（实时检查和单 ASIN 刷新）共用一个节流器，间隔至少 2 秒。offer worker 并发保持 1。
+- 目录补抓也没有单独的队列和 worker：派单以优先级 0 投到 bulk catalog 队列，catalog worker 先取它们，再取 `:9` 的 bulk 刷新。`CELERY_CATALOG_QUEUES` 必须包含派单会发来的每个市场的 `SpapiCatalogItemsUpdate_<MP>`。
+- `config.ini` 需要 `[em_products] base_url / token`；`[catalog_fill] max_retries`（默认 3）是限流重试次数，超过后把这批行释放回 em-products。
+- 先确认 offer worker 已在消费这些市场的 `SpapiSingleItemOfferUpdate_<MP>`、catalog worker 已在消费 `SpapiCatalogItemsUpdate_<MP>`，再在 em-celery 派单机的 `[live_dispatch] spapi_marketplaces` 里加上这些市场；反过来会让这些市场的检查一直卡在 pending。
+
+```bash
+sudo systemctl restart em-spapi-celery-offer-worker em-spapi-celery-catalog-worker
+journalctl -u em-spapi-celery-offer-worker -f
+```
+
+## 来源报价上报（source offers）
+
+offer worker 每次单 ASIN 刷新（`spapi_update_single_item_offer`，队列 `SpapiSingleItemOfferUpdate_<MP>`）写完 ES 后，可以把这个 ASIN 的摘要（有货价格 / 缺货 / 下架）报给 em-products（`POST /api/v1/source_offers`，origin `live`），em-ops 据此跟进来源变动。bulk 批量刷新不上报。默认开启（`[source_offers]` 不写也开启，设 `report_enabled = false` 关闭），但需要 `[em_products]` 的 `base_url`，没配则只记一条警告、不上报；上报失败只记日志，不影响刷新，失败后暂停 60 秒。
+
+```ini
+[source_offers]
+report_enabled = true
+timeout = 5
+
+[em_products]
+base_url = https://<em-products host>
+token = <EM_PRODUCTS_API_TOKEN>
+```
+
+改完重启 `em-spapi-celery-offer-worker`。开关按主机生效，覆盖本机 offer worker 的所有市场。响应里没有提到的 ASIN 不会被当成缺货上报。
 
 ## 安装
 

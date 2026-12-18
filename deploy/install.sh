@@ -81,14 +81,20 @@ fi
 
 chown -R "$APP_USER:$APP_USER" "$CONFIG_DIR"
 
-echo "==> Installing systemd units (catalog + offer workers, consume only)"
-install -m 0644 "$APP_ROOT/deploy/systemd/em-spapi-celery-catalog-worker.service" /etc/systemd/system/
-install -m 0644 "$APP_ROOT/deploy/systemd/em-spapi-celery-offer-worker.service" /etc/systemd/system/
-for old_unit in em-spapi-celery-worker em-spapi-celery-worker@; do
+echo "==> Installing systemd units (catalog + offer workers; consume only)"
+for unit in catalog-worker offer-worker; do
+  install -m 0644 "$APP_ROOT/deploy/systemd/em-spapi-celery-${unit}.service" /etc/systemd/system/
+done
+# Live offer checks run in the offer worker (SpapiSingleItemOfferUpdate_<MP>,
+# priority 0) and catalog fill in the catalog worker (SpapiCatalogItemsUpdate_<MP>,
+# priority 0).
+for old_unit in em-spapi-celery-worker em-spapi-celery-worker@ em-spapi-celery-live-offer-worker em-spapi-celery-catalog-fill-worker; do
   systemctl disable --now "${old_unit}" 2>/dev/null || true
 done
 rm -f /etc/systemd/system/em-spapi-celery-worker.service \
-      /etc/systemd/system/em-spapi-celery-worker@.service
+      /etc/systemd/system/em-spapi-celery-worker@.service \
+      /etc/systemd/system/em-spapi-celery-live-offer-worker.service \
+      /etc/systemd/system/em-spapi-celery-catalog-fill-worker.service
 systemctl daemon-reload
 
 echo
@@ -96,8 +102,10 @@ echo "Done. Next steps (as ${APP_USER} or root):"
 echo "  1. Edit /etc/conf.d/em_celery"
 echo "     - CELERY_CATALOG_QUEUES / CELERY_OFFER_QUEUES"
 echo "     - CELERY_CATALOG_CONCURRENCY / CELERY_OFFER_CONCURRENCY"
-echo "  2. Edit ${CONFIG_DIR}/config.ini (SP-API, ES credentials)"
+echo "  2. Edit ${CONFIG_DIR}/config.ini (SP-API, ES credentials; [em_products] for live checks / catalog fill)"
 echo "  3. systemctl enable --now em-spapi-celery-catalog-worker em-spapi-celery-offer-worker"
+echo "     Live offer checks run in the offer worker (CELERY_OFFER_QUEUES must list SpapiSingleItemOfferUpdate_<MP>),"
+echo "     catalog fill in the catalog worker (CELERY_CATALOG_QUEUES must list SpapiCatalogItemsUpdate_<MP>)."
 echo "  4. journalctl -u em-spapi-celery-catalog-worker -f"
 echo "     journalctl -u em-spapi-celery-offer-worker -f"
 echo

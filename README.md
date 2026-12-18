@@ -3,7 +3,7 @@ em-spapi-celery
 
 从 [em-celery](https://github.com/VG-IT/em-celery) 剥离的 SP-API Catalog / Offer Celery 项目，包含：
 
-- Celery worker 与 task 定义（catalog、offer）
+- Celery worker 与 task 定义（catalog、offer；em-products 实时报价检查 / 目录补抓，见 [deploy/README.md](deploy/README.md)）
 - 向 worker 发送 task 的 CLI 工具（文件 / ES 数据源）
 - 同步拉取 offer 的脚本
 

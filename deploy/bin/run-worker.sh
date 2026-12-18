@@ -4,10 +4,13 @@
 set -euo pipefail
 
 WORKER_TYPE="${1:?Usage: $0 catalog|offer}"
-if [[ "$WORKER_TYPE" != "catalog" && "$WORKER_TYPE" != "offer" ]]; then
-  echo "worker type must be catalog or offer, got: $WORKER_TYPE" >&2
-  exit 1
-fi
+case "$WORKER_TYPE" in
+  catalog|offer) ;;
+  *)
+    echo "worker type must be catalog or offer, got: $WORKER_TYPE" >&2
+    exit 1
+    ;;
+esac
 
 APP_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 ENV_FILE="/etc/conf.d/em_celery"
