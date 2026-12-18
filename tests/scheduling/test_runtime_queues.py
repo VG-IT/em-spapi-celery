@@ -15,14 +15,14 @@ from em_celery.runtime import (
 class WorkerQueueRuntimeTest(unittest.TestCase):
 
   def test_split_routes_single_offer_queue_to_offer(self):
-    catalog, offer = _split_queues_by_type(
+    by_type = _split_queues_by_type(
       'SpapiCatalogItemsUpdate_US,SpapiItemOffersUpdate_US,'
       'SpapiSingleItemOfferUpdate_US,SpapiSingleItemOfferUpdate_UK'
     )
-    self.assertEqual('SpapiCatalogItemsUpdate_US', catalog)
+    self.assertEqual('SpapiCatalogItemsUpdate_US', by_type['catalog'])
     self.assertEqual(
       'SpapiItemOffersUpdate_US,SpapiSingleItemOfferUpdate_US,SpapiSingleItemOfferUpdate_UK',
-      offer,
+      by_type['offer'],
     )
 
   def test_offer_worker_default_queues_include_single_queue(self):
@@ -46,6 +46,14 @@ class WorkerQueueRuntimeTest(unittest.TestCase):
     with mock.patch.dict(os.environ, env, clear=True):
       settings = get_worker_settings('offer')
     self.assertEqual('SpapiSingleItemOfferUpdate_US', settings['queues'])
+
+  def test_live_offer_queues_follow_bulk_offer_queues_only(self):
+    env = {
+      'CELERY_OFFER_QUEUES': 'SpapiItemOffersUpdate_UK,SpapiSingleItemOfferUpdate_UK,SpapiSingleItemOfferUpdate_DE',
+    }
+    with mock.patch.dict(os.environ, env, clear=True):
+      settings = get_worker_settings('live_offer')
+    self.assertEqual('LiveOfferCheck_UK', settings['queues'])
 
 
 if __name__ == '__main__':

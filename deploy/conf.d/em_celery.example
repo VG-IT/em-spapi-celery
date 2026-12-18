@@ -15,6 +15,13 @@ CELERY_CATALOG_CONCURRENCY=2
 CELERY_OFFER_QUEUES=SpapiItemOffersUpdate_US,SpapiItemOffersUpdate_UK,SpapiSingleItemOfferUpdate_US,SpapiSingleItemOfferUpdate_UK
 CELERY_OFFER_CONCURRENCY=1
 
+# Live offer check worker (em-spapi-celery-live-offer-worker) and catalog fill
+# worker (em-spapi-celery-catalog-fill-worker). Unset: the marketplaces of the
+# offer / catalog worker above (LiveOfferCheck_US,LiveOfferCheck_UK /
+# SpapiCatalogFill_US,SpapiCatalogFill_UK). Concurrency defaults to 1.
+# CELERY_LIVE_OFFER_QUEUES=LiveOfferCheck_US,LiveOfferCheck_UK
+# CELERY_CATALOG_FILL_QUEUES=SpapiCatalogFill_US,SpapiCatalogFill_UK
+
 # Optional legacy single-worker names: CELERY_QUEUES / CELERY_CONCURRENCY
 
 BROKER_URL=redis://127.0.0.1:6379/0

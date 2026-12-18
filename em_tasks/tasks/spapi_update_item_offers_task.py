@@ -67,6 +67,7 @@ class SpapiUpdateItemOffersTask():
     product_service=None,
     worker=None,
     single=False,
+    reporter=None,
   ):
     self.spapi = spapi
     self.error_service = error_service
@@ -80,6 +81,9 @@ class SpapiUpdateItemOffersTask():
     if self.single and len(self.asins) != 1:
       raise ValueError('single offer mode requires exactly one ASIN')
     self.worker_id = worker["worker_id"] if worker else None
+    # Optional em_tasks.source_offers.SourceOfferReporter: after the ES save,
+    # report a summary of each fetched ASIN to em-products.
+    self.reporter = reporter
 
     if self.worker_id and self.worker_id not in SpapiUpdateItemOffersTask.task_stats:
       SpapiUpdateItemOffersTask.task_stats[self.worker_id] = {}
@@ -162,7 +166,18 @@ class SpapiUpdateItemOffersTask():
     )
     self.maybe_flush()
 
+    self._report_source_offers(offers)
+
     return offers
+
+  def _report_source_offers(self, offers):
+    """Report what was fetched to em-products; never raises."""
+    if self.reporter is None:
+      return
+    try:
+      self.reporter.report(self.marketplace, offers)
+    except Exception:
+      logger.exception('[SourceOfferReportFailed] %s', self.marketplace)
 
   def _record_stats(
     self,

@@ -183,6 +183,7 @@ class SingleItemOfferCeleryTaskTest(unittest.TestCase):
     self_ = mock.MagicMock()
     self_.request.hostname = 'offer-worker@testhost'
     with mock.patch.object(mod, 'build_worker_meta', return_value={'worker_id': 'w', 'pid': 1}), \
+         mock.patch.object(mod, 'source_offer_reporter', return_value='reporter'), \
          mock.patch.object(mod, 'SpapiUpdateItemOffersTask') as MockBiz:
       fn = mod.spapi_update_single_item_offer._get_current_object().run.__func__
       fn(self_, 'us', ASIN, 'new')
@@ -196,6 +197,7 @@ class SingleItemOfferCeleryTaskTest(unittest.TestCase):
       product_service=self_.product_service,
       worker={'worker_id': 'w', 'pid': 1},
       single=True,
+      reporter='reporter',
     )
     MockBiz.return_value.run.assert_called_once_with()
 

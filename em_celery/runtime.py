@@ -64,21 +64,49 @@ def setup_cli_logging(logger_name: str, log_basename: str | None = None) -> logg
   return logger
 
 
+# Worker types run by deploy/bin/run-worker.sh: queue name prefixes (the
+# first one names the type's marketplaces), default concurrency, and for the
+# live workers the bulk type whose marketplaces they serve when their queues
+# are not set.
+WORKER_TYPES = {
+  'catalog': {'prefixes': ('SpapiCatalogItemsUpdate_',), 'concurrency': '2'},
+  # Bulk batch offers and single-ASIN offers share the offer worker.
+  'offer': {
+    'prefixes': ('SpapiItemOffersUpdate_', 'SpapiSingleItemOfferUpdate_'),
+    'concurrency': '1',
+  },
+  # Live offer checks / catalog fill (em_celery/tasks/live_tasks.py): one
+  # process each; a higher concurrency multiplies the per-process rate limit
+  # on this seller's quota, so the legacy CELERY_CONCURRENCY is not applied.
+  'live_offer': {'prefixes': ('LiveOfferCheck_',), 'concurrency': '1', 'derive_from': 'offer'},
+  'catalog_fill': {'prefixes': ('SpapiCatalogFill_',), 'concurrency': '1', 'derive_from': 'catalog'},
+}
+_DEFAULT_QUEUES = {
+  'catalog': 'SpapiCatalogItemsUpdate_US',
+  'offer': 'SpapiItemOffersUpdate_US,SpapiSingleItemOfferUpdate_US',
+}
+
+
 def get_worker_settings(worker_type: str) -> dict[str, str]:
-  """Worker queues/concurrency from /etc/conf.d/em_celery environment variables."""
-  if worker_type not in ('catalog', 'offer'):
-    raise ValueError(f'worker_type must be catalog or offer, got {worker_type!r}')
+  """Worker queues/concurrency from /etc/conf.d/em_celery environment variables.
 
-  default_queues = {
-    'catalog': 'SpapiCatalogItemsUpdate_US',
-    'offer': 'SpapiItemOffersUpdate_US,SpapiSingleItemOfferUpdate_US',
-  }
+  ``live_offer`` / ``catalog_fill`` listen on ``CELERY_LIVE_OFFER_QUEUES`` /
+  ``CELERY_CATALOG_FILL_QUEUES``; unset, they serve the marketplaces of the
+  offer / catalog worker (``SpapiItemOffersUpdate_UK`` → ``LiveOfferCheck_UK``,
+  ``SpapiCatalogItemsUpdate_UK`` → ``SpapiCatalogFill_UK``): the SP-API
+  credentials of this host are the ones for those marketplaces.
+  """
+  if worker_type not in WORKER_TYPES:
+    raise ValueError(
+      f'worker_type must be one of {", ".join(WORKER_TYPES)}, got {worker_type!r}'
+    )
 
-  queues = _normalize_worker_queues(
-    _env_queues(worker_type) or default_queues[worker_type]
-  )
-  default_concurrency = {'catalog': '2', 'offer': '1'}
-  concurrency = _env_concurrency(worker_type) or default_concurrency[worker_type]
+  spec = WORKER_TYPES[worker_type]
+  queues = _env_queues(worker_type)
+  if not queues and spec.get('derive_from'):
+    queues = _derived_queues(worker_type, spec['derive_from'])
+  queues = _normalize_worker_queues(queues or _DEFAULT_QUEUES[worker_type])
+  concurrency = _env_concurrency(worker_type) or spec['concurrency']
   loglevel = (
     os.getenv('CELERY_LOGLEVEL')
     or os.getenv('EM_SPAPI_CELERY_LOG_LEVEL')
@@ -90,12 +118,12 @@ def get_worker_settings(worker_type: str) -> dict[str, str]:
     'concurrency': concurrency,
     'loglevel': loglevel,
     # Celery %n = short hostname; avoid %h (GCP FQDN is very long)
-    'node_name': f'{worker_type}-worker@%n',
+    'node_name': f'{worker_type.replace("_", "-")}-worker@%n',
   }
 
 
 def _env_queues(worker_type: str) -> str | None:
-  """CELERY_CATALOG_QUEUES / CELERY_OFFER_QUEUES, or split CELERY_QUEUES."""
+  """CELERY_<TYPE>_QUEUES, or split CELERY_QUEUES."""
   prefix = worker_type.upper()
   specific = os.getenv(f'CELERY_{prefix}_QUEUES')
   if specific:
@@ -105,8 +133,20 @@ def _env_queues(worker_type: str) -> str | None:
   if not combined:
     return None
 
-  catalog, offer = _split_queues_by_type(combined)
-  return catalog if worker_type == 'catalog' else offer
+  return _split_queues_by_type(combined).get(worker_type)
+
+
+def _derived_queues(worker_type: str, source_type: str) -> str:
+  """The queues of ``worker_type`` for the marketplaces ``source_type`` serves."""
+  source_prefix = WORKER_TYPES[source_type]['prefixes'][0]
+  prefix = WORKER_TYPES[worker_type]['prefixes'][0]
+  source = _env_queues(source_type) or _DEFAULT_QUEUES[source_type]
+  names = []
+  for raw in source.split(','):
+    queue = base_queue_name(raw.strip())
+    if queue.startswith(source_prefix):
+      names.append(prefix + queue[len(source_prefix):])
+  return ','.join(names)
 
 
 def _env_concurrency(worker_type: str) -> str | None:
@@ -114,6 +154,8 @@ def _env_concurrency(worker_type: str) -> str | None:
   specific = os.getenv(f'CELERY_{prefix}_CONCURRENCY')
   if specific:
     return specific.strip()
+  if WORKER_TYPES[worker_type].get('derive_from'):
+    return None
   value = os.getenv('CELERY_CONCURRENCY')
   return value.strip() if value else None
 
@@ -131,27 +173,19 @@ def _normalize_worker_queues(combined: str) -> str:
   return ','.join(names)
 
 
-def _split_queues_by_type(combined: str) -> tuple[str | None, str | None]:
-  """Split combined queue list into catalog / offer by name prefix."""
-  if not combined:
-    return None, None
-
-  catalog: list[str] = []
-  offer: list[str] = []
-  for raw in combined.split(','):
+def _split_queues_by_type(combined: str) -> dict[str, str]:
+  """Split a combined queue list into worker types by queue name prefix."""
+  by_type: dict[str, list[str]] = {}
+  for raw in (combined or '').split(','):
     queue = base_queue_name(raw.strip())
     if not queue:
       continue
-    if queue.startswith('SpapiCatalogItemsUpdate_'):
-      catalog.append(queue)
-    elif queue.startswith('SpapiItemOffersUpdate_') \
-        or queue.startswith('SpapiSingleItemOfferUpdate_'):
-      offer.append(queue)
+    for worker_type, spec in WORKER_TYPES.items():
+      if queue.startswith(spec['prefixes']):
+        by_type.setdefault(worker_type, []).append(queue)
+        break
 
-  return (
-    ','.join(catalog) if catalog else None,
-    ','.join(offer) if offer else None,
-  )
+  return {worker_type: ','.join(queues) for worker_type, queues in by_type.items()}
 
 
 def deployment_summary() -> dict[str, str]:

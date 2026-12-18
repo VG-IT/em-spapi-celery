@@ -81,9 +81,10 @@ fi
 
 chown -R "$APP_USER:$APP_USER" "$CONFIG_DIR"
 
-echo "==> Installing systemd units (catalog + offer workers, consume only)"
-install -m 0644 "$APP_ROOT/deploy/systemd/em-spapi-celery-catalog-worker.service" /etc/systemd/system/
-install -m 0644 "$APP_ROOT/deploy/systemd/em-spapi-celery-offer-worker.service" /etc/systemd/system/
+echo "==> Installing systemd units (catalog + offer workers, live offer + catalog fill workers; consume only)"
+for unit in catalog-worker offer-worker live-offer-worker catalog-fill-worker; do
+  install -m 0644 "$APP_ROOT/deploy/systemd/em-spapi-celery-${unit}.service" /etc/systemd/system/
+done
 for old_unit in em-spapi-celery-worker em-spapi-celery-worker@; do
   systemctl disable --now "${old_unit}" 2>/dev/null || true
 done
@@ -96,14 +97,17 @@ echo "Done. Next steps (as ${APP_USER} or root):"
 echo "  1. Edit /etc/conf.d/em_celery"
 echo "     - CELERY_CATALOG_QUEUES / CELERY_OFFER_QUEUES"
 echo "     - CELERY_CATALOG_CONCURRENCY / CELERY_OFFER_CONCURRENCY"
-echo "  2. Edit ${CONFIG_DIR}/config.ini (SP-API, ES credentials)"
+echo "  2. Edit ${CONFIG_DIR}/config.ini (SP-API, ES credentials; [em_products] for the live workers)"
 echo "  3. systemctl enable --now em-spapi-celery-catalog-worker em-spapi-celery-offer-worker"
+echo "     Live offer checks / catalog fill (needs [em_products]):"
+echo "     systemctl enable --now em-spapi-celery-live-offer-worker em-spapi-celery-catalog-fill-worker"
 echo "  4. journalctl -u em-spapi-celery-catalog-worker -f"
 echo "     journalctl -u em-spapi-celery-offer-worker -f"
 echo
 echo "Upgrade later:"
 echo "  sudo -u ${APP_USER} bash -lc 'cd ${APP_ROOT} && git pull && export PATH=\$HOME/.local/bin:\$PATH && uv sync --no-dev'"
 echo "  sudo systemctl restart em-spapi-celery-catalog-worker em-spapi-celery-offer-worker"
+echo "  sudo systemctl restart em-spapi-celery-live-offer-worker em-spapi-celery-catalog-fill-worker  # if enabled"
 echo
 echo "Config/logs/data: ${CONFIG_DIR}/"
 echo "EnvironmentFile:  /etc/conf.d/em_celery"

@@ -51,3 +51,8 @@ exclude = ["tests*", "vendor*", "local_dev*", "docs*"]
 [tool.setuptools.package-data]
 em_celery = ["VERSION"]
 em_tasks = ["VERSION"]
+
+[tool.pytest.ini_options]
+markers = [
+    "unit: pure logic with mocks/fakes only",
+]

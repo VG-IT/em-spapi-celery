@@ -182,7 +182,11 @@ class Spapi():
             if asin in offers:
               continue
 
-            offers[asin] = {'asin': asin, 'offers': [], 'summary': '', 'time': now}
+            # 'missing' tells em_tasks.source_offers that the response said
+            # nothing about this ASIN (not out of stock). save_item_offers
+            # writes only asin / offers / summary / errors / time to ES, so the
+            # key never reaches the lowest_offer_listings index.
+            offers[asin] = {'asin': asin, 'offers': [], 'summary': '', 'time': now, 'missing': True}
 
         break
       except SellingApiBadRequestException as e:
@@ -235,7 +239,9 @@ class Spapi():
         offers = self.sp_item_offer_batch_converter.convert(batch_like)
         if offers and isinstance(offers, dict) and add_default_offer:
           if asin not in offers:
-            offers[asin] = {'asin': asin, 'offers': [], 'summary': '', 'time': now}
+            # 'missing': the response said nothing about the ASIN, so the
+            # source offer report skips it instead of reading it as oos.
+            offers[asin] = {'asin': asin, 'offers': [], 'summary': '', 'time': now, 'missing': True}
 
         break
       except SellingApiBadRequestException as e:

@@ -24,5 +24,13 @@ password =
 api_token = CHANGEME
 group_chat_id = CHANGEME
 
+[em_products]
+base_url = CHANGEME
+token = CHANGEME
+
+[source_offers]
+report_enabled = false
+timeout = 5
+
 [logging]
 level = INFO

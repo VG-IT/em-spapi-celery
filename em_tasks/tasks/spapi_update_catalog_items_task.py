@@ -13,6 +13,7 @@ from em_tasks.spapi import exceptions_to_retry, exceptions_not_retry
 
 
 from em_tasks.tasks.task_stats_doc import build_catalog_stats_doc
+from em_tasks.catalog_fill.info import has_dimensions, has_weight
 
 
 TASK_STATS_INDEX = "spapi_item_catalog_task_stats"
@@ -61,12 +62,16 @@ class SpapiUpdateCatalogItemsTask():
   minute_bucket = None
   _last_task_finish_ts = None
 
-  def __init__(self, spapi, product_service, marketplace, asins, worker):
+  def __init__(self, spapi, product_service, marketplace, asins, worker, max_retries=None):
     self.spapi = spapi
     self.product_service = product_service
     self.worker = worker
     self.marketplace = marketplace.lower()
     self.asins = asins
+    # None: retry throttling/server errors until they pass (bulk queues).
+    # A number: give up after that many retries and raise the last error
+    # (catalog fill releases the rows instead of blocking its queue).
+    self.max_retries = max_retries
     self.worker_id = worker["worker_id"]
 
     if self.worker_id not in SpapiUpdateCatalogItemsTask.task_stats:
@@ -86,13 +91,17 @@ class SpapiUpdateCatalogItemsTask():
 
     products_info = None
     spapi_start_ms = now_ms()
+    retries = 0
     while True:
       try:
         products_info = self.search_catalog_items(self.spapi, self.marketplace, self.asins)
         break
       except SellingApiForbiddenException as e:
         raise e
-      except exceptions_to_retry:
+      except exceptions_to_retry as e:
+        retries += 1
+        if self.max_retries is not None and retries > self.max_retries:
+          raise e
         time.sleep(3)
       except exceptions_not_retry:
         break
@@ -127,7 +136,17 @@ class SpapiUpdateCatalogItemsTask():
     self.maybe_flush()
 
     if products_info is None:
-      return
+      return {
+        "requested_asins": total_asins,
+        "api_failed": 1,
+        "parsed_asins": 0,
+        "saved_catalog": 0,
+        "saved_missing": 0,
+        "asins_saved": [],
+        "asins_missing": [],
+        "asins_with_weight": [],
+        "asins_with_dimensions": [],
+      }
 
     returned_asins = set(products_info.keys())
     missing_asins = [asin for asin in self.asins if asin not in returned_asins]
@@ -143,8 +162,21 @@ class SpapiUpdateCatalogItemsTask():
       logger.warning('[ProductSaveToServiceError] %s', products_info)
       logger.exception(e)
       raise e
+    saved_catalog = len(products_info)
 
     self.maybe_flush()
+    # Read by catalog fill (em_tasks.catalog_fill); the bulk task ignores it.
+    return {
+      "requested_asins": total_asins,
+      "api_failed": api_failed,
+      "parsed_asins": len(products_info),
+      "saved_catalog": saved_catalog,
+      "saved_missing": len(missing_asins),
+      "asins_saved": list(products_info.keys()),
+      "asins_missing": list(missing_asins),
+      "asins_with_weight": [asin for asin, info in products_info.items() if has_weight(info)],
+      "asins_with_dimensions": [asin for asin, info in products_info.items() if has_dimensions(info)],
+    }
 
   def _update_task_stats(
     self,
