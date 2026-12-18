@@ -74,7 +74,7 @@ celery -A em_celery.worker worker \
 | 生产 offer | `deploy/systemd/em-spapi-celery-offer-worker.service` → `deploy/bin/run-worker.sh offer` | 读 `/etc/conf.d/em_celery` 中 `CELERY_OFFER_QUEUES` |
 | 生产 catalog | `deploy/systemd/em-spapi-celery-catalog-worker.service` → `run-worker.sh catalog` | 读 `CELERY_CATALOG_QUEUES` |
 | 生产实时报价检查 | `deploy/systemd/em-spapi-celery-offer-worker.service` → `run-worker.sh offer` | `SpapiSingleItemOfferUpdate_<MP>` 的优先级 0 消息（无后缀的 list）（`live_offer_check_spapi`，每条 1 个 ASIN，getItemOffers） |
-| 生产目录补抓 | `deploy/systemd/em-spapi-celery-catalog-fill-worker.service` → `run-worker.sh catalog_fill` | 读 `CELERY_CATALOG_FILL_QUEUES`，不设时由 catalog 队列推出 `SpapiCatalogFill_<MP>` |
+| 生产目录补抓 | `deploy/systemd/em-spapi-celery-catalog-worker.service` → `run-worker.sh catalog` | `SpapiCatalogItemsUpdate_<MP>` 的优先级 0 消息（无后缀的 list）（`spapi_catalog_fill`，每条最多 20 个 ASIN） |
 
 `run-worker.sh` 通过 `em_celery.runtime.get_worker_settings()` 解析队列名、并发数、日志级别，再 `exec celery -A em_celery.worker worker ...`。
 

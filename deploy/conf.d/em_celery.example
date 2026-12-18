@@ -6,7 +6,9 @@ EM_SPAPI_CELERY_LOG_TO_FILE=0
 EM_SPAPI_CELERY_LOG_LEVEL=INFO
 ENV=prod
 
-# Catalog worker (em-spapi-celery-catalog-worker)
+# Catalog worker (em-spapi-celery-catalog-worker): bulk catalog refreshes and
+# catalog fill (priority 0 on SpapiCatalogItemsUpdate_<MP>; list that queue for
+# every marketplace the em-celery dispatcher sends here).
 CELERY_CATALOG_QUEUES=SpapiCatalogItemsUpdate_US,SpapiCatalogItemsUpdate_UK
 CELERY_CATALOG_CONCURRENCY=2
 
@@ -16,11 +18,6 @@ CELERY_CATALOG_CONCURRENCY=2
 # burst=1 → concurrency=1; rate_limit=6/m aligns with 0.1 req/s per process
 CELERY_OFFER_QUEUES=SpapiItemOffersUpdate_US,SpapiItemOffersUpdate_UK,SpapiSingleItemOfferUpdate_US,SpapiSingleItemOfferUpdate_UK
 CELERY_OFFER_CONCURRENCY=1
-
-# Catalog fill worker (em-spapi-celery-catalog-fill-worker). Unset: the
-# marketplaces of the catalog worker above (SpapiCatalogFill_US,
-# SpapiCatalogFill_UK). Concurrency defaults to 1.
-# CELERY_CATALOG_FILL_QUEUES=SpapiCatalogFill_US,SpapiCatalogFill_UK
 
 # Optional legacy single-worker names: CELERY_QUEUES / CELERY_CONCURRENCY
 

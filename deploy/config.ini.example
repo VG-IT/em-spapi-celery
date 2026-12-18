@@ -25,7 +25,8 @@ password =
 api_token = CHANGEME
 group_chat_id = CHANGEME
 
-# em-products API: live offer check / catalog fill workers, and source offer
+# em-products API: live offer checks (offer worker), catalog fill (catalog
+# worker), and source offer
 # reports from the offer worker.
 [em_products]
 base_url = https://CHANGEME
@@ -38,7 +39,7 @@ token = CHANGEME
 report_enabled = true
 timeout = 5
 
-# Catalog fill worker, optional.
+# Catalog fill (catalog worker), optional.
 [catalog_fill]
 max_retries = 3
 

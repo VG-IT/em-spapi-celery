@@ -1,8 +1,7 @@
 # em-spapi-celery worker env — mi01eu (34.57.231.45)
 # systemd: em-spapi-celery-catalog-worker / em-spapi-celery-offer-worker
-#          em-spapi-celery-catalog-fill-worker (SpapiCatalogFill_* of the
-#           catalog marketplaces unless CELERY_CATALOG_FILL_QUEUES is set)
 #          Live offer checks: offer worker, SpapiSingleItemOfferUpdate_* priority 0
+#          Catalog fill: catalog worker, SpapiCatalogItemsUpdate_* priority 0
 # Config: ~/.em_celery/config.ini (Admin user home)
 
 EM_SPAPI_CELERY_LOG_TO_FILE=0

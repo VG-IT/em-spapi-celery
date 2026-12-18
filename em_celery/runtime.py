@@ -64,11 +64,11 @@ def setup_cli_logging(logger_name: str, log_basename: str | None = None) -> logg
   return logger
 
 
-# Worker types run by deploy/bin/run-worker.sh: queue name prefixes (the
-# first one names the type's marketplaces), default concurrency, and for
-# catalog fill the bulk type whose marketplaces it serves when its queues are
-# not set.
+# Worker types run by deploy/bin/run-worker.sh: queue name prefixes and
+# default concurrency.
 WORKER_TYPES = {
+  # Bulk catalog refreshes and catalog fill (em-products, priority 0 on
+  # SpapiCatalogItemsUpdate_<MP>) share the catalog worker.
   'catalog': {'prefixes': ('SpapiCatalogItemsUpdate_',), 'concurrency': '2'},
   # Bulk batch offers, single-ASIN offers and live offer checks (priority 0
   # on SpapiSingleItemOfferUpdate_<MP>) share the offer worker. It always runs
@@ -80,10 +80,6 @@ WORKER_TYPES = {
     'concurrency': '1',
     'max_concurrency': 1,
   },
-  # Catalog fill (em_celery/tasks/live_tasks.py): one process; a higher
-  # concurrency multiplies the per-process rate limit on this seller's quota,
-  # so the legacy CELERY_CONCURRENCY is not applied.
-  'catalog_fill': {'prefixes': ('SpapiCatalogFill_',), 'concurrency': '1', 'derive_from': 'catalog'},
 }
 _DEFAULT_QUEUES = {
   'catalog': 'SpapiCatalogItemsUpdate_US',
@@ -94,12 +90,9 @@ _DEFAULT_QUEUES = {
 def get_worker_settings(worker_type: str) -> dict[str, str]:
   """Worker queues/concurrency from /etc/conf.d/em_celery environment variables.
 
-  ``catalog_fill`` listens on ``CELERY_CATALOG_FILL_QUEUES``; unset, it
-  serves the marketplaces of the catalog worker
-  (``SpapiCatalogItemsUpdate_UK`` → ``SpapiCatalogFill_UK``): the SP-API
-  credentials of this host are the ones for those marketplaces. Live offer
-  checks need no worker type of their own: they arrive on the offer worker's
-  ``SpapiSingleItemOfferUpdate_<MP>``.
+  Live offer checks and catalog fill need no worker type of their own: they
+  arrive at priority 0 on the offer worker's ``SpapiSingleItemOfferUpdate_<MP>``
+  and the catalog worker's ``SpapiCatalogItemsUpdate_<MP>``.
   """
   if worker_type not in WORKER_TYPES:
     raise ValueError(
@@ -107,10 +100,7 @@ def get_worker_settings(worker_type: str) -> dict[str, str]:
     )
 
   spec = WORKER_TYPES[worker_type]
-  queues = _env_queues(worker_type)
-  if not queues and spec.get('derive_from'):
-    queues = _derived_queues(worker_type, spec['derive_from'])
-  queues = _normalize_worker_queues(queues or _DEFAULT_QUEUES[worker_type])
+  queues = _normalize_worker_queues(_env_queues(worker_type) or _DEFAULT_QUEUES[worker_type])
   concurrency = _env_concurrency(worker_type) or spec['concurrency']
   limit = spec.get('max_concurrency')
   if limit is not None and _int_or(concurrency, limit) > limit:
@@ -148,19 +138,6 @@ def _env_queues(worker_type: str) -> str | None:
   return _split_queues_by_type(combined).get(worker_type)
 
 
-def _derived_queues(worker_type: str, source_type: str) -> str:
-  """The queues of ``worker_type`` for the marketplaces ``source_type`` serves."""
-  source_prefix = WORKER_TYPES[source_type]['prefixes'][0]
-  prefix = WORKER_TYPES[worker_type]['prefixes'][0]
-  source = _env_queues(source_type) or _DEFAULT_QUEUES[source_type]
-  names = []
-  for raw in source.split(','):
-    queue = base_queue_name(raw.strip())
-    if queue.startswith(source_prefix):
-      names.append(prefix + queue[len(source_prefix):])
-  return ','.join(names)
-
-
 def _int_or(value: str, default: int) -> int:
   try:
     return int(value)
@@ -173,8 +150,6 @@ def _env_concurrency(worker_type: str) -> str | None:
   specific = os.getenv(f'CELERY_{prefix}_CONCURRENCY')
   if specific:
     return specific.strip()
-  if WORKER_TYPES[worker_type].get('derive_from'):
-    return None
   value = os.getenv('CELERY_CONCURRENCY')
   return value.strip() if value else None
 

@@ -10,7 +10,7 @@ this host's ``[spapi]`` credentials and post the results straight back to
 em-products. Nothing here talks to em-ops.
 
   SpapiSingleItemOfferUpdate_<MP>   live_offer_check_spapi(marketplace, [row]), priority 0
-  SpapiCatalogFill_<MP>             spapi_catalog_fill(marketplace, rows)
+  SpapiCatalogItemsUpdate_<MP>      spapi_catalog_fill(marketplace, rows), priority 0
 
 Live offer checks have no queue of their own: each check is one message at
 priority 0 (the highest: the queue's base list) on the single-ASIN offer
@@ -18,14 +18,16 @@ queue, consumed by the offer worker ahead of the ``:1`` to ``:9`` single-ASIN
 refreshes (this project's senders default to 9), and answered with one
 getItemOffers request (never getItemOffersBatch). All getItemOffers requests
 of the process, live checks and single-ASIN refreshes, wait on one pacer (two
-seconds apart).
+seconds apart). Catalog fill likewise shares the bulk catalog queue at
+priority 0 (up to 20 ASINs per message): the catalog worker takes it ahead of
+the bulk catalog refreshes (``:9``).
 
 The dispatcher stays in em-celery; task names and arguments are the same on
 both sides. This project serves Amazon SP-API only (no eBay).
 
 Deploy: live offer checks run in em-spapi-celery-offer-worker (concurrency
-1); catalog fill in its own unit em-spapi-celery-catalog-fill-worker
-(deploy/README.md).
+1); catalog fill in em-spapi-celery-catalog-worker (deploy/README.md). No unit
+of their own.
 
 Config (~/.em_celery/config.ini):
 

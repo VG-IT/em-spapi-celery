@@ -3,10 +3,11 @@ products em-ops found incomplete.
 
 Flow (contract: live offer checks v2): em-ops asks em-products for catalog
 fetches → the dispatcher (em-celery ``catalog_fill_dispatch``) claims them per
-marketplace and enqueues them on ``SpapiCatalogFill_<MP>`` → the worker on
-that marketplace's SP-API deployment runs ``CatalogFillProcessor``, which
-saves the documents like the bulk catalog task and posts each row's outcome
-to em-products. Never shares the bulk ``SpapiCatalogItemsUpdate_<MP>`` queues.
+marketplace and enqueues them at priority 0 (the base list, ahead of the bulk
+refreshes on ``:9``) on the bulk catalog queue ``SpapiCatalogItemsUpdate_<MP>``
+→ the catalog worker on that marketplace's SP-API deployment runs
+``CatalogFillProcessor``, which saves the documents like the bulk catalog task
+and posts each row's outcome to em-products.
 """
 
 from __future__ import annotations

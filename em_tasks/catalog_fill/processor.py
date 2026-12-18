@@ -1,5 +1,6 @@
 """Fetches missing Amazon product info for the rows one Celery task was given
-(``SpapiCatalogFill_<MP>``, on that marketplace's SP-API deployment) and posts
+(``SpapiCatalogItemsUpdate_<MP>`` at priority 0, on that marketplace's SP-API
+deployment's catalog worker) and posts
 the outcome of each row to em-products.
 
 Reuses ``SpapiUpdateCatalogItemsTask``, so the documents land in the same

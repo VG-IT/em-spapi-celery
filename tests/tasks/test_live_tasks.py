@@ -102,7 +102,7 @@ class ProductService:
 def test_catalog_fill_saves_like_the_bulk_task_and_reports_each_row():
   """Real CatalogFillProcessor + SpapiUpdateCatalogItemsTask; SP-API search and
   em-products faked."""
-  self = task_self(hostname='catalog-fill-worker@mi01eu')
+  self = task_self(hostname='catalog-worker@mi01eu')
   self.product_service = ProductService()
   client = mock.MagicMock()
   client.submit_catalog_fetch_results.return_value = {'updated': 2, 'ignored': []}
@@ -129,7 +129,7 @@ def test_catalog_fill_saves_like_the_bulk_task_and_reports_each_row():
 def test_catalog_fill_releases_rows_after_max_retries():
   from sp_api.base.exceptions import SellingApiRequestThrottledException
 
-  self = task_self(hostname='catalog-fill-worker@mi01eu')
+  self = task_self(hostname='catalog-worker@mi01eu')
   self.cfg = dict(CFG, catalog_fill={'max_retries': '1'})
   self.product_service = ProductService()
   client = mock.MagicMock()
