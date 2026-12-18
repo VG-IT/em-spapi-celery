@@ -1,5 +1,5 @@
-"""Checks the live offer rows one Celery task was given and posts the results
-to em-products.
+"""Checks the live offer rows one Celery task was given and posts each result
+to em-products as soon as that product was fetched.
 
 The dispatcher (em-celery ``live_offer_dispatch``) claims checks from
 em-products and puts each SP-API row of one marketplace as its own message on
@@ -24,7 +24,7 @@ from em_tasks.live_offers.providers.base import OfferProvider
 
 logger = logging.getLogger("em_tasks.live_offers")
 
-SUBMIT_CHUNK = 500
+SUBMIT_CHUNK = 500  # rows released without a fetch, sent together
 
 
 @dataclass
@@ -62,10 +62,11 @@ class LiveOfferCheckProcessor:
     marketplace: str | None = None,
   ) -> CycleStats:
     """Checks ``rows`` (claim rows) with ``provider`` and submits one result
-    per row. Rows of another marketplace than ``marketplace`` (when given)
-    were routed to the wrong deployment: they are released, not checked.
-    Raises ProviderAuthError after submitting, so the task can stop the
-    worker."""
+    per row, each right after its product was fetched. Rows of another
+    marketplace than ``marketplace`` (when given) were routed to the wrong
+    deployment, and rows that failed for now are released (back to pending),
+    never reported out of stock. Raises ProviderAuthError after submitting,
+    so the task can stop the worker."""
     stats = CycleStats()
     checks: list[OfferCheck] = []
     wrong: list[OfferCheckResult] = []
@@ -121,52 +122,54 @@ class LiveOfferCheckProcessor:
     stats: CycleStats,
     auth_errors: list,
   ) -> bool:
-    """Checks grouped by marketplace, then submits. Returns True when the
-    provider was throttled (the rest of the rows are released)."""
+    """Checks grouped by marketplace. Each result is submitted as soon as the
+    provider has it; rows left without one are released at the end of their
+    group. Returns True when the provider was throttled (the rest of the rows
+    are released)."""
     groups: dict[str, list[OfferCheck]] = defaultdict(list)
     for check in checks:
       groups[check.marketplace].append(check)
 
-    results: list[OfferCheckResult] = []
+    sent: set[int] = set()
     throttled = False
     for marketplace, group in groups.items():
+      ids = {c.id for c in group}
+
+      def report(result: OfferCheckResult, ids=ids) -> None:
+        if result.id in ids and result.id not in sent:
+          sent.add(result.id)
+          self._submit([result], stats)
+
       if throttled or auth_errors:
-        results.extend(
-          OfferCheckResult.released(c.id, "skipped: provider stopped this task")
-          for c in group
-        )
+        self._release_unsent(group, sent, "skipped: provider stopped this task", stats)
         continue
       try:
-        results.extend(self._complete(group, provider.check(marketplace, group)))
+        for result in provider.check(marketplace, group, on_result=report):
+          report(result)  # a result the provider returned without reporting
+        self._release_unsent(group, sent, "provider returned no result", stats)
       except ProviderAuthError as error:
         auth_errors.append(error)
-        results.extend(OfferCheckResult.released(c.id, str(error)) for c in group)
+        self._release_unsent(group, sent, str(error), stats)
       except ProviderThrottled as error:
         throttled = True
-        results.extend(OfferCheckResult.released(c.id, str(error)) for c in group)
+        self._release_unsent(group, sent, str(error), stats)
       except Exception as error:  # never let a failure read as out of stock
         logger.exception("[LiveOfferCheck] %s %s failed", provider.name, marketplace)
         stats.errors.append(f"{provider.name} {marketplace}: {error}")
-        results.extend(
-          OfferCheckResult.unknown(c.id, f"{type(error).__name__}: {error}")
-          for c in group
-        )
-
-    self._submit(results, stats)
+        self._release_unsent(group, sent, f"{type(error).__name__}: {error}", stats)
     return throttled
 
-  @staticmethod
-  def _complete(
-    checks: Sequence[OfferCheck], results: Sequence[OfferCheckResult]
-  ) -> list[OfferCheckResult]:
-    """Exactly one result per check."""
-    by_id: dict[int, OfferCheckResult] = {}
-    for result in results:
-      by_id.setdefault(result.id, result)
-    return [
-      by_id.get(c.id) or OfferCheckResult.unknown(c.id, "provider returned no result")
-      for c in checks
-    ]
+  def _release_unsent(
+    self,
+    group: Sequence[OfferCheck],
+    sent: set[int],
+    error: str,
+    stats: CycleStats,
+  ) -> None:
+    rest = [c for c in group if c.id not in sent]
+    sent.update(c.id for c in rest)
+    if rest:
+      self._submit([OfferCheckResult.released(c.id, error) for c in rest], stats)
 
   def _submit(self, results: Sequence[OfferCheckResult], stats: CycleStats) -> None:
     for result in results:

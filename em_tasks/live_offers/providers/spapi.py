@@ -4,7 +4,10 @@ Live checks never use getItemOffersBatch. getItemOffers allows 0.5 requests
 per second with a burst of 1: requests wait for ``GET_ITEM_OFFERS_PACER``, one
 per process, which other getItemOffers callers of the process (the
 single-ASIN refresh of em-spapi-celery) share. Each check gets its own
-answer: a failed ASIN stays ``unknown`` and never reads as out of stock.
+answer, handed to ``on_result`` as soon as it is known. A failed fetch
+(throttled, HTTP error, network error) is released, back to em-products to
+be queued again; it never reads as out of stock. Only a row that can never
+be fetched (malformed ASIN, unsupported marketplace) is ``unknown``.
 
 Must run on the SP-API server (the credentials only work there).
 """
@@ -25,7 +28,7 @@ from em_tasks.live_offers.models import (
   ProviderAuthError,
   ProviderThrottled,
 )
-from em_tasks.live_offers.providers.base import OfferProvider
+from em_tasks.live_offers.providers.base import OfferProvider, ResultCallback
 
 MIN_INTERVAL = 2.0  # getItemOffers: 0.5 requests per second, burst 1
 ASIN_RE = re.compile(r"^[A-Z0-9]{10}$")
@@ -148,37 +151,51 @@ class SpapiOfferProvider(OfferProvider):
     self.pacer = pacer or GET_ITEM_OFFERS_PACER
 
   def check(
-    self, marketplace: str, checks: Sequence[OfferCheck]
+    self,
+    marketplace: str,
+    checks: Sequence[OfferCheck],
+    on_result: ResultCallback = None,
   ) -> list[OfferCheckResult]:
     marketplace = marketplace.upper()
-    if marketplace not in MARKETPLACE_IDS:
-      return [
-        OfferCheckResult.unknown(c.id, f"unsupported marketplace {marketplace}")
-        for c in checks
-      ]
-
     results: list[OfferCheckResult] = []
+    if marketplace not in MARKETPLACE_IDS:
+      for c in checks:
+        self._emit(
+          results,
+          OfferCheckResult.unknown(c.id, f"unsupported marketplace {marketplace}"),
+          on_result,
+        )
+      return results
+
     api = None
     for index, check in enumerate(checks):
       asin = check.source_product_id.upper()
       if not ASIN_RE.match(asin):
-        results.append(
+        self._emit(
+          results,
           OfferCheckResult.unknown(
             check.id, f"malformed ASIN {check.source_product_id!r}"
-          )
+          ),
+          on_result,
         )
         continue
       if api is None:
         api = self.products_api_factory(marketplace)
       try:
-        results.append(self._check_one(api, marketplace, check.id, asin))
+        result = self._check_one(api, marketplace, check.id, asin)
+      except ProviderAuthError:
+        raise
       except ProviderThrottled as error:
         # Stop calling for this task: this and the remaining rows go back
-        # to pending; the results already fetched are kept.
-        results.extend(
-          OfferCheckResult.released(c.id, str(error)) for c in checks[index:]
-        )
+        # to pending; the results already reported stay.
+        for c in checks[index:]:
+          self._emit(results, OfferCheckResult.released(c.id, str(error)), on_result)
         break
+      except Exception as error:  # network and other failures: queued again
+        result = OfferCheckResult.released(
+          check.id, f"{type(error).__name__}: {error}"
+        )
+      self._emit(results, result, on_result)
     return results
 
   def _check_one(
@@ -231,11 +248,10 @@ class SpapiOfferProvider(OfferProvider):
           error=error_text or f"HTTP {status}",
           result={"reason": "invalid_asin" if status == 400 else "not_found"},
         )
-      return OfferCheckResult.unknown(check_id, error_text or f"HTTP {status}")
-    if status == 429:
-      return OfferCheckResult.released(check_id, error_text or "HTTP 429")
+      return OfferCheckResult.released(check_id, error_text or f"HTTP {status}")
     if status != 200:
-      return OfferCheckResult.unknown(check_id, error_text or f"HTTP {status}")
+      # A failed fetch: back to em-products, queued again.
+      return OfferCheckResult.released(check_id, error_text or f"HTTP {status}")
 
     payload = body.get("payload") or {}
     summary = payload.get("Summary") or {}

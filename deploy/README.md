@@ -74,7 +74,7 @@ journalctl -u em-spapi-celery-offer-worker -f
 
 ## 来源报价上报（source offers）
 
-offer worker 每次单 ASIN 刷新（`spapi_update_single_item_offer`，队列 `SpapiSingleItemOfferUpdate_<MP>`）写完 ES 后，可以把这个 ASIN 的摘要（有货价格 / 缺货 / 下架）报给 em-products（`POST /api/v1/source_offers`，origin `live`），em-ops 据此跟进来源变动。bulk 批量刷新不上报。默认关闭；上报失败只记日志，不影响刷新，失败后暂停 60 秒。
+offer worker 每次单 ASIN 刷新（`spapi_update_single_item_offer`，队列 `SpapiSingleItemOfferUpdate_<MP>`）写完 ES 后，可以把这个 ASIN 的摘要（有货价格 / 缺货 / 下架）报给 em-products（`POST /api/v1/source_offers`，origin `live`），em-ops 据此跟进来源变动。bulk 批量刷新不上报。默认开启（`[source_offers]` 不写也开启，设 `report_enabled = false` 关闭），但需要 `[em_products]` 的 `base_url`，没配则只记一条警告、不上报；上报失败只记日志，不影响刷新，失败后暂停 60 秒。
 
 ```ini
 [source_offers]

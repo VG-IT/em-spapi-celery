@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """Source offer reports from the single-ASIN SP-API offer task
-(``SpapiSingleItemOfferUpdate_<MP>``): off unless configured, what reaches
+(``SpapiSingleItemOfferUpdate_<MP>``): on by default, what reaches
 em-products, and that bulk refreshes are never reported. The real
 SpapiUpdateItemOffersTask and SourceOfferReporter run; SP-API, ES and
 em-products are faked."""
@@ -54,12 +54,20 @@ def run_bulk(self, marketplace, asins):
 
 
 @pytest.mark.parametrize('cfg', [
-  {},
+  {},  # no [em_products] base_url
   {'source_offers': {'report_enabled': 'false'}, 'em_products': EM_PRODUCTS},
   {'source_offers': {'report_enabled': 'true'}},  # no [em_products] base_url
 ])
-def test_no_reporter_unless_enabled_and_configured(cfg):
+def test_no_reporter_when_turned_off_or_em_products_missing(cfg):
   assert offers_task.source_offer_reporter(task_self(cfg)) is None
+
+
+@pytest.mark.parametrize('cfg', [
+  {'em_products': EM_PRODUCTS},  # no [source_offers] section
+  {'source_offers': {'timeout': '3'}, 'em_products': EM_PRODUCTS},
+])
+def test_reporting_is_on_by_default(cfg):
+  assert isinstance(offers_task.source_offer_reporter(task_self(cfg)), SourceOfferReporter)
 
 
 def test_reporter_uses_the_configured_timeout_and_live_origin():

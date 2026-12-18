@@ -192,7 +192,7 @@ def test_providers_share_the_process_pacer_by_default():
   assert p.pacer is GET_ITEM_OFFERS_PACER and GET_ITEM_OFFERS_PACER.min_interval == 2.0
 
 
-def test_invalid_and_not_found_asins_are_ended_and_other_errors_unknown():
+def test_invalid_and_not_found_asins_are_ended_and_other_errors_released():
   api = FakeProductsApi(
     {
       "B0BADBADBA": spapi_item("B0BADBADBA", status_code=400, errors=INVALID_ASIN_ERROR),
@@ -211,8 +211,31 @@ def test_invalid_and_not_found_asins_are_ended_and_other_errors_unknown():
   assert results[1].availability == ENDED and results[1].result["reason"] == "invalid_asin"
   assert results[2].availability == ENDED and results[2].result["reason"] == "not_found"
   assert results[3].availability == UNKNOWN and "InternalFailure" in results[3].error
-  assert not results[3].release
+  assert results[3].release
   assert results[4].availability == IN_STOCK
+
+
+def test_network_error_releases_the_row_and_goes_on():
+  api = FakeProductsApi(
+    {"B000000002": in_stock_item("B000000002")},
+    errors=[ConnectionError("reset by peer")],
+  )
+  results = {r.id: r for r in provider(api).check("US", checks("B000000001", "B000000002"))}
+  assert results[1].release and "ConnectionError" in results[1].error
+  assert results[2].availability == IN_STOCK
+
+
+def test_each_result_is_handed_over_as_soon_as_it_is_known():
+  api = FakeProductsApi(
+    {"B000000001": in_stock_item("B000000001"), "B000000002": in_stock_item("B000000002")}
+  )
+  seen = []
+
+  def on_result(result):
+    seen.append((result.id, len(api.calls)))
+
+  provider(api).check("US", checks("B000000001", "B000000002"), on_result=on_result)
+  assert seen == [(1, 1), (2, 2)]  # reported before the next request
 
 
 def test_throttled_twice_releases_this_and_the_remaining_checks():
@@ -257,12 +280,6 @@ def test_forbidden_raises_auth_error():
     errors=[SpApiError(403, "Access to requested resource is denied.")]
   )
   with pytest.raises(ProviderAuthError):
-    provider(api).check("US", checks("B000000001"))
-
-
-def test_network_error_is_raised():
-  api = FakeProductsApi(errors=[ConnectionError("reset")])
-  with pytest.raises(ConnectionError):
     provider(api).check("US", checks("B000000001"))
 
 

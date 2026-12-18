@@ -29,7 +29,7 @@ base_url = CHANGEME
 token = CHANGEME
 
 [source_offers]
-report_enabled = false
+report_enabled = true
 timeout = 5
 
 [logging]

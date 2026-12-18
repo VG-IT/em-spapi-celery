@@ -33,9 +33,9 @@ token = CHANGEME
 
 # Offer worker: report what each single-ASIN offer refresh saw to em-products
 # (contract: source offer events v1, origin live). Bulk refreshes are never
-# reported. Off unless set to true.
+# reported. On by default; set report_enabled = false to turn it off.
 [source_offers]
-report_enabled = false
+report_enabled = true
 timeout = 5
 
 # Catalog fill worker, optional.

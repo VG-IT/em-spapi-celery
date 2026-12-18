@@ -5,14 +5,15 @@ getItemOffers). Both write the same ES documents.
 
 After a single-ASIN refresh is written to ES, a summary of the ASIN can be
 reported to em-products as a source offer (contract: source offer events v1,
-origin ``live``). Bulk refreshes are not reported. Off unless configured; a
-report never fails or retries the task:
+origin ``live``). Bulk refreshes are not reported. On by default (set
+``report_enabled = false`` to turn it off); a report never fails or retries
+the task:
 
-  [source_offers]
-  report_enabled = true
-  timeout = 5                ; optional, seconds per em-products call (default 5)
+  [source_offers]            ; optional
+  report_enabled = true      ; default true
+  timeout = 5                ; seconds per em-products call (default 5)
 
-  [em_products]              ; must be set too
+  [em_products]              ; required for reporting
   base_url = https://<em-products host>
   token = <EM_PRODUCTS_API_TOKEN>
 """
@@ -42,6 +43,7 @@ from em_celery.worker import app
 logger = get_task_logger(__name__)
 
 DEFAULT_REPORT_TIMEOUT = 5.0
+DEFAULT_REPORT_ENABLED = 'true'
 # em-products accepts bulk or live; a single-ASIN fetch is an on-demand check.
 REPORT_ORIGIN = 'live'
 # Built once per worker process, on first use (after the fork).
@@ -60,10 +62,10 @@ def _build_source_offer_reporter(task):
   try:
     cfg = task.cfg
     settings = cfg.get('source_offers') or {}
-    if not _enabled(settings.get('report_enabled', 'false')):
+    if not _enabled(settings.get('report_enabled', DEFAULT_REPORT_ENABLED)):
       return None
     if not (cfg.get('em_products') or {}).get('base_url'):
-      logger.warning('[SourceOfferReport] [source_offers] report_enabled is set but [em_products] base_url is not; not reporting')
+      logger.warning('[SourceOfferReport] reporting is on but [em_products] base_url is not set; not reporting')
       return None
     client = build_client(cfg)
     client.timeout = float(settings.get('timeout', DEFAULT_REPORT_TIMEOUT))
