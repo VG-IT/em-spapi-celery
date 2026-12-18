@@ -9,12 +9,13 @@ marketplace's queues on the shared broker. The workers here call SP-API with
 this host's ``[spapi]`` credentials and post the results straight back to
 em-products. Nothing here talks to em-ops.
 
-  SpapiSingleItemOfferUpdate_<MP>:1   live_offer_check_spapi(marketplace, [row])
-  SpapiCatalogFill_<MP>               spapi_catalog_fill(marketplace, rows)
+  SpapiSingleItemOfferUpdate_<MP>   live_offer_check_spapi(marketplace, [row]), priority 0
+  SpapiCatalogFill_<MP>             spapi_catalog_fill(marketplace, rows)
 
 Live offer checks have no queue of their own: each check is one message at
-priority 1 on the single-ASIN offer queue, consumed by the offer worker ahead
-of the default-priority (9) single-ASIN refreshes, and answered with one
+priority 0 (the highest: the queue's base list) on the single-ASIN offer
+queue, consumed by the offer worker ahead of the ``:1`` to ``:9`` single-ASIN
+refreshes (this project's senders default to 9), and answered with one
 getItemOffers request (never getItemOffersBatch). All getItemOffers requests
 of the process, live checks and single-ASIN refreshes, wait on one pacer (two
 seconds apart).

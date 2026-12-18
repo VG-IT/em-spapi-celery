@@ -70,7 +70,7 @@ def setup_cli_logging(logger_name: str, log_basename: str | None = None) -> logg
 # not set.
 WORKER_TYPES = {
   'catalog': {'prefixes': ('SpapiCatalogItemsUpdate_',), 'concurrency': '2'},
-  # Bulk batch offers, single-ASIN offers and live offer checks (priority 1
+  # Bulk batch offers, single-ASIN offers and live offer checks (priority 0
   # on SpapiSingleItemOfferUpdate_<MP>) share the offer worker. Keep it at
   # concurrency 1: getItemOffersBatch and getItemOffers both allow a burst of 1.
   'offer': {

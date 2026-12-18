@@ -47,7 +47,7 @@ def test_catalog_fill_explicit_queues(monkeypatch):
 
 
 def test_live_offer_checks_have_no_worker_type_of_their_own():
-  # They arrive at priority 1 on the offer worker's SpapiSingleItemOfferUpdate_<MP>.
+  # They arrive at priority 0 on the offer worker's SpapiSingleItemOfferUpdate_<MP>.
   with pytest.raises(ValueError):
     get_worker_settings('live_offer')
 

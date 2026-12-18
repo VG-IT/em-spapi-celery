@@ -3,7 +3,7 @@
 Flow (contract: live offer checks v2): em-ops queues checks in em-products →
 the dispatcher (em-celery ``live_offer_dispatch``, queue ``live_dispatch``)
 claims them per marketplace and enqueues each on
-``SpapiSingleItemOfferUpdate_<MP>`` at priority 1 → the offer worker on that
+``SpapiSingleItemOfferUpdate_<MP>`` at priority 0 → the offer worker on that
 marketplace's SP-API server runs
 ``LiveOfferCheckProcessor``, which checks them and posts normalized results
 back to em-products → em-ops reads them.

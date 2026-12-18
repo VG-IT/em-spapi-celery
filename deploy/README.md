@@ -57,10 +57,10 @@ em-ops 在 em-products 里排队要检查的报价和要补抓的商品目录。
 
 | 单元 | 队列 | 任务 |
 |------|------|------|
-| `em-spapi-celery-offer-worker` | `SpapiSingleItemOfferUpdate_<MP>`，优先级 1（Redis list `SpapiSingleItemOfferUpdate_<MP>:1`） | `live_offer_check_spapi`（每条消息 1 个 ASIN，getItemOffers，不用 getItemOffersBatch） |
+| `em-spapi-celery-offer-worker` | `SpapiSingleItemOfferUpdate_<MP>`，优先级 0（队列本身的 Redis list，无后缀） | `live_offer_check_spapi`（每条消息 1 个 ASIN，getItemOffers，不用 getItemOffersBatch） |
 | `em-spapi-celery-catalog-fill-worker` | `SpapiCatalogFill_<MP>` | `spapi_catalog_fill`（与 bulk catalog 写同一个 `amz_products_api_<mp>_v2` 索引） |
 
-- 实时报价检查没有单独的队列和 worker：派单把每个检查作为一条优先级 1 的消息投到单 ASIN 报价队列，offer worker 先取它们，再取默认优先级（9）的单 ASIN 刷新。`CELERY_OFFER_QUEUES` 必须包含派单会发来的每个市场的 `SpapiSingleItemOfferUpdate_<MP>`。
+- 实时报价检查没有单独的队列和 worker：派单把每个检查作为一条优先级 0（最高）的消息投到单 ASIN 报价队列，offer worker 先取它们，再取 `:1`–`:9` 的单 ASIN 刷新（本项目的发送器默认 9）。`CELERY_OFFER_QUEUES` 必须包含派单会发来的每个市场的 `SpapiSingleItemOfferUpdate_<MP>`。
 - getItemOffers 配额 0.5 次/秒、burst 1：进程内所有 getItemOffers 请求（实时检查和单 ASIN 刷新）共用一个节流器，间隔至少 2 秒。offer worker 并发保持 1。
 - 目录补抓：`CELERY_CATALOG_FILL_QUEUES`；不设时跟随本机 catalog worker 的市场（`SpapiCatalogItemsUpdate_UK` → `SpapiCatalogFill_UK`），并发默认 1（不读 legacy `CELERY_CONCURRENCY`）。
 - `config.ini` 需要 `[em_products] base_url / token`；`[catalog_fill] max_retries`（默认 3）是限流重试次数，超过后把这批行释放回 em-products。

@@ -85,7 +85,7 @@ echo "==> Installing systemd units (catalog + offer workers, catalog fill worker
 for unit in catalog-worker offer-worker catalog-fill-worker; do
   install -m 0644 "$APP_ROOT/deploy/systemd/em-spapi-celery-${unit}.service" /etc/systemd/system/
 done
-# Live offer checks run in the offer worker (SpapiSingleItemOfferUpdate_<MP>, priority 1).
+# Live offer checks run in the offer worker (SpapiSingleItemOfferUpdate_<MP>, priority 0).
 for old_unit in em-spapi-celery-worker em-spapi-celery-worker@ em-spapi-celery-live-offer-worker; do
   systemctl disable --now "${old_unit}" 2>/dev/null || true
 done

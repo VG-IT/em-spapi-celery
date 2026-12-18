@@ -3,7 +3,7 @@ to em-products as soon as that product was fetched.
 
 The dispatcher (em-celery ``live_offer_dispatch``) claims checks from
 em-products and puts each SP-API row of one marketplace as its own message on
-``SpapiSingleItemOfferUpdate_<MP>`` at priority 1 (that marketplace's SP-API
+``SpapiSingleItemOfferUpdate_<MP>`` at priority 0 (that marketplace's SP-API
 server). Nothing here calls em-ops.
 """
 
