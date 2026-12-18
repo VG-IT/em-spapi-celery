@@ -71,11 +71,14 @@ def setup_cli_logging(logger_name: str, log_basename: str | None = None) -> logg
 WORKER_TYPES = {
   'catalog': {'prefixes': ('SpapiCatalogItemsUpdate_',), 'concurrency': '2'},
   # Bulk batch offers, single-ASIN offers and live offer checks (priority 0
-  # on SpapiSingleItemOfferUpdate_<MP>) share the offer worker. Keep it at
-  # concurrency 1: getItemOffersBatch and getItemOffers both allow a burst of 1.
+  # on SpapiSingleItemOfferUpdate_<MP>) share the offer worker. It always runs
+  # one process: getItemOffersBatch and getItemOffers both allow a burst of 1,
+  # and the getItemOffers pacer is per process, so a higher
+  # CELERY_OFFER_CONCURRENCY / CELERY_CONCURRENCY is ignored with a warning.
   'offer': {
     'prefixes': ('SpapiItemOffersUpdate_', 'SpapiSingleItemOfferUpdate_'),
     'concurrency': '1',
+    'max_concurrency': 1,
   },
   # Catalog fill (em_celery/tasks/live_tasks.py): one process; a higher
   # concurrency multiplies the per-process rate limit on this seller's quota,
@@ -109,6 +112,13 @@ def get_worker_settings(worker_type: str) -> dict[str, str]:
     queues = _derived_queues(worker_type, spec['derive_from'])
   queues = _normalize_worker_queues(queues or _DEFAULT_QUEUES[worker_type])
   concurrency = _env_concurrency(worker_type) or spec['concurrency']
+  limit = spec.get('max_concurrency')
+  if limit is not None and _int_or(concurrency, limit) > limit:
+    logging.getLogger(__name__).warning(
+      '%s worker concurrency %s ignored: running %d process(es) to stay within the SP-API quota',
+      worker_type, concurrency, limit,
+    )
+    concurrency = str(limit)
   loglevel = (
     os.getenv('CELERY_LOGLEVEL')
     or os.getenv('EM_SPAPI_CELERY_LOG_LEVEL')
@@ -149,6 +159,13 @@ def _derived_queues(worker_type: str, source_type: str) -> str:
     if queue.startswith(source_prefix):
       names.append(prefix + queue[len(source_prefix):])
   return ','.join(names)
+
+
+def _int_or(value: str, default: int) -> int:
+  try:
+    return int(value)
+  except (TypeError, ValueError):
+    return default
 
 
 def _env_concurrency(worker_type: str) -> str | None:

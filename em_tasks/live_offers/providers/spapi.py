@@ -220,6 +220,8 @@ class SpapiOfferProvider(OfferProvider):
             continue
           raise ProviderThrottled(f"SP-API throttled: {message}") from error
         if code is None:
+          if type(error).__name__ == "AuthorizationError":  # LWA token refused
+            raise ProviderAuthError(f"SP-API authorization: {message}") from error
           raise
         # Same reading as an item status of a batch response.
         return self.parse_item(
@@ -228,7 +230,7 @@ class SpapiOfferProvider(OfferProvider):
         )
     payload = getattr(response, "payload", response)
     return self.parse_item(
-      check_id, {"status": {"statusCode": 200}, "body": {"payload": payload or {}}}
+      check_id, {"status": {"statusCode": 200}, "body": {"payload": payload}}
     )
 
   @classmethod
@@ -253,7 +255,12 @@ class SpapiOfferProvider(OfferProvider):
       # A failed fetch: back to em-products, queued again.
       return OfferCheckResult.released(check_id, error_text or f"HTTP {status}")
 
-    payload = body.get("payload") or {}
+    payload = body.get("payload")
+    if not isinstance(payload, Mapping) or not (
+      "Summary" in payload or "Offers" in payload
+    ):
+      # A 200 without an offer summary says nothing about stock.
+      return OfferCheckResult.released(check_id, "getItemOffers returned no offer data")
     summary = payload.get("Summary") or {}
     offers = [o for o in (payload.get("Offers") or []) if isinstance(o, Mapping)]
     total = summary.get("TotalOfferCount")

@@ -213,3 +213,13 @@ def test_build_processor_from_config():
     spapi_products_api_factory=lambda m: None,
   )
   assert none.providers == {}
+
+
+def test_a_bad_claim_row_with_an_id_is_released_not_left_to_the_lease():
+  client, spapi = FakeClient(), FakeProvider("spapi")
+  LiveOfferCheckProcessor(client, {"spapi": spapi}).process(
+    "spapi", [{"id": 7}, {"provider": "spapi"}] + rows("spapi", "US", [1])
+  )
+  by_id = {r["id"]: r for r in client.submitted}
+  assert by_id[7]["release"] is True
+  assert set(by_id) == {1, 7}

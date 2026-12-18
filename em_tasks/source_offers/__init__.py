@@ -47,8 +47,11 @@ IN_STOCK = "in_stock"
 OOS = "oos"
 ENDED = "ended"
 
-# Only single-ASIN refreshes report (em-products accepts bulk or live).
-ORIGIN = "live"
+# em-products accepts bulk or live. The default stays "bulk" so a caller
+# that names no origin (em-celery before it stopped reporting bulk refreshes)
+# never labels a bulk refresh live; em-spapi-celery passes "live" for its
+# single-ASIN refreshes.
+ORIGIN = "bulk"
 MAX_ROWS_PER_CALL = 500
 # After a failed report, skip reports for this long, so an em-products outage
 # costs one slow call per process per pause instead of one per task.

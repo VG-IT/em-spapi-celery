@@ -26,7 +26,7 @@ CELERY_CATALOG_QUEUES=SpapiCatalogItemsUpdate_US,SpapiCatalogItemsUpdate_UK
 CELERY_CATALOG_CONCURRENCY=2
 
 CELERY_OFFER_QUEUES=SpapiItemOffersUpdate_US,SpapiItemOffersUpdate_UK,SpapiSingleItemOfferUpdate_US,SpapiSingleItemOfferUpdate_UK
-CELERY_OFFER_CONCURRENCY=1
+CELERY_OFFER_CONCURRENCY=1   # 写更大也按 1 跑（启动时记一条警告）
 ```
 
 > offer task 的 `rate_limit='6/m'` 是**每进程** 0.1 req/s，所以并发 4 会变成 0.4 req/s，容易触 429。`deploy/conf.d/em_celery.example` 用 `1`；要调高请先看 `docs/SPAPI_RATE_LIMITING.md`。

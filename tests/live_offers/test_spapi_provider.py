@@ -288,3 +288,19 @@ def test_unsupported_marketplace_is_unknown():
     "XX", checks("B000000001", marketplace="XX")
   )
   assert result.availability == UNKNOWN
+
+
+@pytest.mark.parametrize("payload", [{}, {"status": "Success"}])
+def test_a_200_without_offer_data_is_released_never_oos(payload):
+  api = FakeProductsApi({"B000000001": spapi_item("B000000001", payload=payload)})
+  [result] = provider(api).check("US", checks("B000000001"))
+  assert result.release and result.availability == UNKNOWN
+
+
+def test_lwa_authorization_error_raises_auth_error():
+  class AuthorizationError(Exception):  # sp_api.auth.exceptions, no .code
+    pass
+
+  api = FakeProductsApi(errors=[AuthorizationError("invalid_grant")])
+  with pytest.raises(ProviderAuthError):
+    provider(api).check("US", checks("B000000001"))

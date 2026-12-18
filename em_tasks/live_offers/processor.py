@@ -75,6 +75,9 @@ class LiveOfferCheckProcessor:
         check = OfferCheck.from_claim(row)
       except (KeyError, TypeError, ValueError) as error:
         stats.errors.append(f"bad row {row!r}: {error}")
+        row_id = _row_id(row)
+        if row_id is not None:  # give it back instead of waiting out the lease
+          wrong.append(OfferCheckResult.released(row_id, f"bad claim row: {error}"))
         continue
       if check.provider != provider or (
         marketplace and check.marketplace != marketplace.upper()
@@ -88,7 +91,7 @@ class LiveOfferCheckProcessor:
       checks.append(check)
     stats.received = len(checks) + len(wrong)
     if wrong:
-      stats.errors.append(f"{len(wrong)} rows on the wrong queue")
+      stats.errors.append(f"{len(wrong)} rows released without a check")
       self._submit(wrong, stats)
 
     target = self.providers.get(provider)
@@ -189,3 +192,10 @@ class LiveOfferCheckProcessor:
       stats.ignored += len(ignored)
       if ignored:
         logger.warning("[LiveOfferCheck] em-products ignored results for %s", ignored)
+
+
+def _row_id(row: Any) -> int | None:
+  try:
+    return int(row["id"])
+  except (KeyError, TypeError, ValueError):
+    return None

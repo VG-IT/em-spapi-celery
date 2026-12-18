@@ -43,7 +43,13 @@ class FakeClient:
 
 def test_origin_is_set_by_the_caller():
   client = FakeClient()
-  SourceOfferReporter(client, origin="bulk").report("us", {"B000000001": in_stock("B000000001")})
+  SourceOfferReporter(client, origin="live").report("us", {"B000000001": in_stock("B000000001")})
+  assert [origin for _, origin in client.calls] == ["live"]
+
+
+def test_origin_defaults_to_bulk():
+  client = FakeClient()
+  SourceOfferReporter(client).report("us", {"B000000001": in_stock("B000000001")})
   assert [origin for _, origin in client.calls] == ["bulk"]
 
 
@@ -52,7 +58,7 @@ def test_reports_rows_in_chunks_of_at_most_500_with_origin_live():
   offers["B999999999"] = missing("B999999999")
   offers["B999999998"] = no_offers("B999999998")
   client = FakeClient()
-  stats = SourceOfferReporter(client).report("us", offers)
+  stats = SourceOfferReporter(client, origin="live").report("us", offers)
 
   assert [len(rows) for rows, _ in client.calls] == [500, 500, 204]
   assert {origin for _, origin in client.calls} == {"live"}

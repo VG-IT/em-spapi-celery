@@ -170,7 +170,7 @@ flowchart LR
 | Catalog | **2/s**（120/min） | rate_limit **2/s** → **2/s 启动** | **是** |
 | Catalog burst | **2** | concurrency=**2** → in-flight ≤ 2 | **是**（单机） |
 
-> batch 与单条是**不同 operation**，速率配额各自独立；但两者跑在同一个 offer 池里，**in-flight 相加**。所以 `CELERY_OFFER_CONCURRENCY>1` 会同时破坏两者的 burst 对齐（见 §8.2）。
+> batch 与单条是**不同 operation**，速率配额各自独立；但两者跑在同一个 offer 池里，**in-flight 相加**。所以 `CELERY_OFFER_CONCURRENCY>1` 会同时破坏两者的 burst 对齐（见 §8.2）。offer worker 因此固定跑 1 个进程：`CELERY_OFFER_CONCURRENCY` 或旧的 `CELERY_CONCURRENCY` 写更大时，`em_celery/runtime.py` 记一条警告并按 1 启动。
 
 ---
 

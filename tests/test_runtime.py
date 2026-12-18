@@ -26,9 +26,16 @@ def test_bulk_workers_unchanged(monkeypatch):
   monkeypatch.setenv('CELERY_OFFER_CONCURRENCY', '4')
   offer = get_worker_settings('offer')
   assert (offer['queues'], offer['concurrency'], offer['node_name']) == (
-    'SpapiItemOffersUpdate_US,SpapiItemOffersUpdate_UK', '4', 'offer-worker@%n')
+    'SpapiItemOffersUpdate_US,SpapiItemOffersUpdate_UK', '1', 'offer-worker@%n')
   catalog = get_worker_settings('catalog')
   assert (catalog['queues'], catalog['concurrency']) == ('SpapiCatalogItemsUpdate_US', '2')
+
+
+@pytest.mark.parametrize('name', ['CELERY_OFFER_CONCURRENCY', 'CELERY_CONCURRENCY'])
+def test_offer_worker_always_runs_one_process(monkeypatch, caplog, name):
+  monkeypatch.setenv(name, '4')
+  assert get_worker_settings('offer')['concurrency'] == '1'
+  assert 'concurrency 4 ignored' in caplog.text
 
 
 def test_catalog_fill_follows_the_bulk_catalog_marketplaces(monkeypatch):
