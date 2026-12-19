@@ -2,12 +2,11 @@
 """Live offer checks and catalog fill on this SP-API deployment (contract: live
 offer checks v2).
 
-em-ops queues the work in em-products. The dispatcher of em-celery
-(``live_offer_dispatch`` / ``catalog_fill_dispatch`` on ``live_dispatch``, one
-beat in total) claims it and puts each marketplace's rows on that
-marketplace's queues on the shared broker. The workers here call SP-API with
-this host's ``[spapi]`` credentials and post the results straight back to
-em-products. Nothing here talks to em-ops.
+em-ops queues the work in em-products. The dispatcher
+(amz-offers-task-sender ``amz_live_dispatch``, one host) claims it and puts
+each marketplace's rows on that marketplace's queues on the shared broker.
+The workers here call SP-API with this host's ``[spapi]`` credentials and
+post the results straight back to em-products. Nothing here talks to em-ops.
 
   SpapiSingleItemOfferUpdate_<MP>   live_offer_check_spapi(marketplace, [row]), priority 0
   SpapiCatalogItemsUpdate_<MP>      spapi_catalog_fill(marketplace, rows), priority 0

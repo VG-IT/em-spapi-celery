@@ -53,7 +53,7 @@ Sender 继续用旧机器上的 em-celery 工具发任务。
 
 ## 实时报价检查与目录补抓（em-products）
 
-em-ops 在 em-products 里排队要检查的报价和要补抓的商品目录。em-celery 的派单进程（`live_dispatch` 队列，全局唯一一个 beat）每分钟领一批，按市场投到共享 Redis 上的队列；本机 worker 用本机 `[spapi]` 凭证调 SP-API，结果直接回写 em-products。派单留在 em-celery。本项目只支持 Amazon SP-API，不处理 eBay。
+em-ops 在 em-products 里排队要检查的报价和要补抓的商品目录。派单在 [amz-offers-task-sender](https://github.com/VG-IT/amz-offers-task-sender)（`amz_live_dispatch`，只在一台机器上跑，cron 每分钟一轮）：从 em-products 领一批，按市场投到共享 Redis 上的队列；本机 worker 用本机 `[spapi]` 凭证调 SP-API，结果直接回写 em-products。em-celery / em-tasks 已弃用。本项目只支持 Amazon SP-API，不处理 eBay。
 
 | 单元 | 队列 | 任务 |
 |------|------|------|
@@ -64,7 +64,7 @@ em-ops 在 em-products 里排队要检查的报价和要补抓的商品目录。
 - getItemOffers 配额 0.5 次/秒、burst 1：进程内所有 getItemOffers 请求（实时检查和单 ASIN 刷新）共用一个节流器，间隔至少 2 秒。offer worker 并发保持 1。
 - 目录补抓也没有单独的队列和 worker：派单以优先级 0 投到 bulk catalog 队列，catalog worker 先取它们，再取 `:9` 的 bulk 刷新。`CELERY_CATALOG_QUEUES` 必须包含派单会发来的每个市场的 `SpapiCatalogItemsUpdate_<MP>`。
 - `config.ini` 需要 `[em_products] base_url / token`；`[catalog_fill] max_retries`（默认 3）是限流重试次数，超过后把这批行释放回 em-products。
-- 先确认 offer worker 已在消费这些市场的 `SpapiSingleItemOfferUpdate_<MP>`、catalog worker 已在消费 `SpapiCatalogItemsUpdate_<MP>`，再在 em-celery 派单机的 `[live_dispatch] spapi_marketplaces` 里加上这些市场；反过来会让这些市场的检查一直卡在 pending。
+- 先确认 offer worker 已在消费这些市场的 `SpapiSingleItemOfferUpdate_<MP>`、catalog worker 已在消费 `SpapiCatalogItemsUpdate_<MP>`，再在 amz-offers-task-sender 派单机 config 的 `[live_dispatch] spapi_marketplaces` 里加上这些市场；反过来会让这些市场的检查一直卡在 pending。
 
 ```bash
 sudo systemctl restart em-spapi-celery-offer-worker em-spapi-celery-catalog-worker
