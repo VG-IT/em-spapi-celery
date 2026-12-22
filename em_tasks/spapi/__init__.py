@@ -25,6 +25,10 @@ exceptions_to_retry = (SellingApiRequestThrottledException, SellingApiServerExce
 exceptions_not_retry = (SellingApiNotFoundException, SellingApiForbiddenException, SellingApiTooLargeException, SellingApiUnsupportedFormatException)
 
 
+# searchCatalogItems: at most 20 identifiers per request and 20 items per page.
+CATALOG_SEARCH_MAX_PAGE_SIZE = 20
+
+
 marketplaceIdList = {
   "US": "ATVPDKIKX0DER",
   "CA": "A2EUQ1WTGCTBG2",
@@ -124,6 +128,10 @@ class Spapi():
     if search_type == 'identifiers':
       params['identifiers'] = ','.join(asins)
       params['identifiersType'] = 'ASIN'
+      # searchCatalogItems pages identifier searches too, 10 items by default:
+      # without this a 20-ASIN request returns 10 items and the other 10
+      # read as missing. One page holds every ASIN asked for (at most 20).
+      params['pageSize'] = max(1, min(len(asins), CATALOG_SEARCH_MAX_PAGE_SIZE))
     else:
       params['keywords'] = ','.join(asins)
       params['pageSize'] = 20
