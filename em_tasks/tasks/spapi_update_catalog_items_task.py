@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 
+import re
 import time
 import datetime
 
@@ -56,6 +57,75 @@ def ensure_catalog_task_stats_index(product_service):
   _catalog_task_stats_index_ready = True
 
 
+#: Isolating invalid ASINs (see _search_isolating) spends at most this many
+#: extra requests, and stops this many seconds after the task started; what
+#: is left after either comes
+#: back unresolved (catalog fill releases those rows), so one message stays
+#: well inside its claim lease (600 s) and the Redis expiry (540 s).
+ISOLATE_MAX_REQUESTS = 12
+ISOLATE_DEADLINE_SECONDS = 240
+#: Pause before each extra request: searchCatalogItems allows about 2
+#: requests per second, shared with the bulk workers.
+ISOLATE_PAUSE_SECONDS = 0.5
+
+
+def _error_text(error):
+  """The messages (and details) of an sp_api exception's error list, each
+  once. Never ``str()`` of an sp_api exception: that is its (errors,
+  headers) arguments."""
+  parts = []
+
+  def add(value):
+    if value and str(value) not in parts:
+      parts.append(str(value))
+
+  add(getattr(error, 'message', None))
+  errors = getattr(error, 'error', None)
+  if isinstance(errors, list):
+    for entry in errors:
+      if isinstance(entry, dict):
+        add(entry.get('message'))
+        add(entry.get('details'))
+  if not parts and not hasattr(error, 'error'):
+    add(error)
+  return ' '.join(parts)
+
+
+def _is_invalid_asin(error):
+  """A 400 that says an ASIN is invalid for the marketplace (Spapi turns
+  those into SellingApiInvalidAsinException)."""
+  return isinstance(error, SellingApiInvalidAsinException) or 'INVALID ASIN' in _error_text(error).upper()
+
+
+def _named(asins, error):
+  """The ASINs of ``asins`` the error names, as whole words."""
+  text = _error_text(error).upper()
+  return [
+    asin for asin in asins
+    if re.search(r'(?<![A-Z0-9])' + re.escape(asin.upper()) + r'(?![A-Z0-9])', text)
+  ]
+
+
+def _describe(error):
+  return '{}: {}'.format(type(error).__name__, _error_text(error) or 'no message')[:300]
+
+
+class _IsolationBudget():
+  """Requests and time left for isolating invalid ASINs in one task."""
+
+  def __init__(self, started):
+    self.requests_left = ISOLATE_MAX_REQUESTS
+    self.deadline = started + ISOLATE_DEADLINE_SECONDS
+    self.exhausted = False
+
+  def take(self):
+    if self.requests_left <= 0 or time.monotonic() >= self.deadline:
+      self.exhausted = True
+      return False
+    self.requests_left -= 1
+    return True
+
+
 class SpapiUpdateCatalogItemsTask():
 
   task_stats = {}
@@ -90,25 +160,22 @@ class SpapiUpdateCatalogItemsTask():
     indice_name = 'amz_products_api_{}_v2'.format(self.marketplace)
 
     products_info = None
+    invalid_asins = []
+    unresolved_asins = []
+    api_error = None
     spapi_start_ms = now_ms()
-    retries = 0
-    while True:
-      try:
-        products_info = self.search_catalog_items(self.spapi, self.marketplace, self.asins)
-        break
-      except SellingApiForbiddenException as e:
-        raise e
-      except exceptions_to_retry as e:
-        retries += 1
-        if self.max_retries is not None and retries > self.max_retries:
-          raise e
-        time.sleep(3)
-      except exceptions_not_retry:
-        break
-      except (SellingApiInvalidAsinException, SellingApiBadRequestException, SellingApiException):
-        break
-      finally:
-        SpapiUpdateCatalogItemsTask._last_task_finish_ts = time.time()
+    self._started = time.monotonic()
+    try:
+      products_info, invalid_asins, unresolved_asins = self._search_isolating(list(dict.fromkeys(self.asins)))
+    except SellingApiForbiddenException:
+      raise
+    except exceptions_to_retry:
+      # Only when max_retries ran out (_search retries them).
+      raise
+    except exceptions_not_retry as e:
+      api_error = e
+    except (SellingApiInvalidAsinException, SellingApiBadRequestException, SellingApiException) as e:
+      api_error = e
 
     spapi_duration_ms = now_ms() - spapi_start_ms
     total_asins = len(self.asins)
@@ -118,6 +185,7 @@ class SpapiUpdateCatalogItemsTask():
       failed_asins = 0
       api_failed = 1
     else:
+      # failed: missing, invalid and unresolved ones alike.
       successful_asins = len(products_info)
       failed_asins = total_asins - successful_asins
       api_failed = 0
@@ -139,19 +207,27 @@ class SpapiUpdateCatalogItemsTask():
       return {
         "requested_asins": total_asins,
         "api_failed": 1,
+        "api_error": _describe(api_error) if api_error is not None else "no response",
         "parsed_asins": 0,
         "saved_catalog": 0,
         "saved_missing": 0,
         "asins_saved": [],
         "asins_missing": [],
+        "asins_invalid": [],
+        "asins_unresolved": [],
         "asins_with_weight": [],
         "asins_with_dimensions": [],
       }
 
     returned_asins = set(products_info.keys())
-    missing_asins = [asin for asin in self.asins if asin not in returned_asins]
-    if missing_asins:
-      self.save_missing_asins(missing_asins, cur_time)
+    settled_elsewhere = set(invalid_asins) | set(unresolved_asins)
+    missing_asins = [
+      asin for asin in dict.fromkeys(self.asins) if asin not in returned_asins and asin not in settled_elsewhere
+    ]
+    # SP-API cannot look an invalid ASIN up in this marketplace either: the
+    # missing index keeps bulk refreshes from asking for it again.
+    if missing_asins or invalid_asins:
+      self.save_missing_asins(missing_asins + list(invalid_asins), cur_time)
 
     for _, product_info in products_info.items():
       product_info['_id'] = product_info['asin']
@@ -174,9 +250,99 @@ class SpapiUpdateCatalogItemsTask():
       "saved_missing": len(missing_asins),
       "asins_saved": list(products_info.keys()),
       "asins_missing": list(missing_asins),
+      # Rejected by SP-API as invalid for the marketplace (delisted); not in
+      # asins_missing. Each was looked up apart from the rest of the request.
+      "asins_invalid": list(invalid_asins),
+      # Not looked up: the isolating requests ran out of budget or were
+      # throttled. Neither found nor missing; catalog fill releases them.
+      "asins_unresolved": list(unresolved_asins),
       "asins_with_weight": [asin for asin, info in products_info.items() if has_weight(info)],
       "asins_with_dimensions": [asin for asin, info in products_info.items() if has_dimensions(info)],
     }
+
+  def _search(self, asins):
+    """search_catalog_items, retrying throttling / server errors (up to
+    max_retries when set) every 3 seconds; other errors are raised."""
+    retries = 0
+    while True:
+      try:
+        return self.search_catalog_items(self.spapi, self.marketplace, asins)
+      except SellingApiForbiddenException:
+        raise
+      except exceptions_to_retry:
+        retries += 1
+        if self.max_retries is not None and retries > self.max_retries:
+          raise
+        time.sleep(3)
+      finally:
+        SpapiUpdateCatalogItemsTask._last_task_finish_ts = time.time()
+
+  def _search_isolating(self, asins):
+    """Searches ``asins``; returns ``(products_info, invalid, unresolved)``.
+
+    searchCatalogItems rejects the whole request (400) when one ASIN is
+    invalid for the marketplace, and the rest would be lost with it. Only
+    such an error ("invalid ASIN") starts isolating: the ASINs it names are
+    set aside and the others asked for again; when it names none, or names
+    every ASIN of the request, the request is split in halves until the
+    rejected ones stand alone. Isolating spends at most
+    ISOLATE_MAX_REQUESTS requests until ISOLATE_DEADLINE_SECONDS after the
+    task started (the first request's throttling counts); ASINs not settled by
+    then, or whose part was throttled past max_retries or got no answer,
+    come back unresolved and what was settled is kept. Any other error of
+    the first request is raised as before (so is a 400 of another kind
+    during isolating). ``products_info`` is None only when the first request
+    got no answer.
+    """
+    try:
+      return self._search(asins), [], []
+    except SellingApiBadRequestException as error:  # SellingApiInvalidAsinException too
+      if not _is_invalid_asin(error):
+        raise
+      logger.info('[CatalogInvalidAsin] %s: isolating among %d ASINs: %s',
+                  self.marketplace, len(asins), _describe(error))
+      budget = _IsolationBudget(getattr(self, '_started', None) or time.monotonic())
+      info, invalid, unresolved = self._isolate(asins, error, budget)
+      if unresolved:
+        logger.warning('[CatalogInvalidAsin] %s: %d ASINs left unresolved (%s)', self.marketplace,
+                       len(unresolved), 'budget spent' if budget.exhausted else 'throttled or no answer')
+      return info, list(dict.fromkeys(invalid)), list(dict.fromkeys(unresolved))
+
+  def _isolate(self, asins, error, budget):
+    """``asins`` were rejected with an invalid-ASIN ``error``: find which."""
+    named = _named(asins, error)
+    if named and len(named) < len(asins):
+      for asin in named:
+        logger.warning('[CatalogInvalidAsin] %s %s: %s', self.marketplace, asin, _describe(error))
+      info, invalid, unresolved = self._try(
+        [asin for asin in asins if asin not in named], budget
+      )
+      return info, named + invalid, unresolved
+    if len(asins) == 1:
+      logger.warning('[CatalogInvalidAsin] %s %s: %s', self.marketplace, asins[0], _describe(error))
+      return {}, list(asins), []
+    middle = len(asins) // 2
+    left, left_invalid, left_unresolved = self._try(asins[:middle], budget)
+    right, right_invalid, right_unresolved = self._try(asins[middle:], budget)
+    return {**left, **right}, left_invalid + right_invalid, left_unresolved + right_unresolved
+
+  def _try(self, asins, budget):
+    """One isolating request for ``asins``, within the budget."""
+    if not budget.take():
+      return {}, [], list(asins)
+    time.sleep(ISOLATE_PAUSE_SECONDS)
+    try:
+      info = self._search(asins)
+    except SellingApiBadRequestException as error:
+      if _is_invalid_asin(error):
+        return self._isolate(asins, error, budget)
+      raise
+    except exceptions_to_retry:
+      # Throttled past max_retries: keep what is settled, leave this part.
+      return {}, [], list(asins)
+    if info is None:
+      return {}, [], list(asins)
+    return info, [], []
 
   def _update_task_stats(
     self,
