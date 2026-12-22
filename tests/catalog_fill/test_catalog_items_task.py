@@ -28,14 +28,27 @@ class Forbidden(Exception):
   pass
 
 
+class BadRequest(Exception):
+  """Like sp_api's: .message and an .error list."""
+
+  def __init__(self, message, errors=None):
+    super().__init__(message)
+    self.message = message
+    self.error = errors or [{"code": "InvalidInput", "message": message}]
+
+
+class InvalidAsin(BadRequest):
+  pass
+
+
 @pytest.fixture
 def task_module(monkeypatch):
   exc = types.ModuleType("sp_api.base.exceptions")
   exc.SellingApiForbiddenException = Forbidden
-  exc.SellingApiBadRequestException = type("BadRequest", (Exception,), {})
+  exc.SellingApiBadRequestException = BadRequest
   exc.SellingApiException = type("SellingApiException", (Exception,), {})
   ds_exc = types.ModuleType("dropshipping.spapi.exceptions")
-  ds_exc.SellingApiInvalidAsinException = type("InvalidAsin", (Exception,), {})
+  ds_exc.SellingApiInvalidAsinException = InvalidAsin
   spapi = types.ModuleType("em_tasks.spapi")
   spapi.exceptions_to_retry = (Throttled,)
   spapi.exceptions_not_retry = (NotFound, Forbidden)
@@ -135,3 +148,83 @@ def test_default_keeps_retrying(task_module):
   task, cls, _ = make(task_module, [Throttled("1")] * 5 + [{}])
   out = task.run()
   assert cls.calls == 6 and out["asins_missing"] == ["B000000001", "B000000002"]
+
+
+ASINS = [f"B00000000{i}" for i in range(1, 7)]
+
+
+def searcher(module, bad, answer_none=()):
+  """A task whose fake SP-API rejects any request holding an ASIN in ``bad``
+  (naming it when ``bad[asin]`` is True) and returns the rest."""
+  calls = []
+
+  class Task(module.SpapiUpdateCatalogItemsTask):
+    def search_catalog_items(self, spapi, marketplace, asins):
+      calls.append(list(asins))
+      hit = [a for a in asins if a in bad]
+      if hit:
+        named = [a for a in hit if bad[a]]
+        if named:
+          raise BadRequest(f"InvalidInput: {named[0]} is an invalid ASIN for marketplace X")
+        raise InvalidAsin("Invalid ASIN(s) in the request")
+      if any(a in answer_none for a in asins):
+        return None
+      return {a: {"asin": a} for a in asins}
+
+  service = ProductService()
+  return Task(None, service, "DE", list(ASINS), WORKER, max_retries=3), calls, service
+
+
+def test_named_invalid_asin_is_set_aside_and_the_rest_asked_again(task_module):
+  task, calls, service = searcher(task_module, {"B000000003": True})
+  out = task.run()
+  assert out["api_failed"] == 0
+  assert out["asins_invalid"] == ["B000000003"]
+  assert sorted(out["asins_saved"]) == sorted(a for a in ASINS if a != "B000000003")
+  assert out["asins_missing"] == []
+  assert len(calls) == 2 and "B000000003" not in calls[1]
+  assert [d["_id"] for d in service.saved["amz_products_missing"]] == ["de:B000000003"]
+
+
+def test_unnamed_invalid_asins_are_found_by_halving(task_module):
+  task, calls, _ = searcher(task_module, {"B000000002": False, "B000000005": False})
+  out = task.run()
+  assert sorted(out["asins_invalid"]) == ["B000000002", "B000000005"]
+  assert sorted(out["asins_saved"]) == ["B000000001", "B000000003", "B000000004", "B000000006"]
+  assert out["api_failed"] == 0
+  assert len(calls) < 2 * len(ASINS)
+
+
+def test_bad_request_not_about_asins_fails_the_task_as_before(task_module):
+  class Task(task_module.SpapiUpdateCatalogItemsTask):
+    calls = 0
+
+    def search_catalog_items(self, spapi, marketplace, asins):
+      Task.calls += 1
+      raise BadRequest("Invalid marketplaceIds")
+
+  out = Task(None, ProductService(), "DE", list(ASINS), WORKER).run()
+  assert out["api_failed"] == 1 and Task.calls == 1
+  assert out["asins_invalid"] == [] and "Invalid marketplaceIds" in out["api_error"]
+
+
+def test_no_answer_for_a_part_fails_the_task(task_module):
+  task, _, _ = searcher(task_module, {"B000000001": True}, answer_none=("B000000004",))
+  out = task.run()
+  assert out["api_failed"] == 1 and out["asins_saved"] == []
+
+
+def test_throttled_split_request_still_retries(task_module):
+  state = {"throttled": False}
+
+  class Task(task_module.SpapiUpdateCatalogItemsTask):
+    def search_catalog_items(self, spapi, marketplace, asins):
+      if "B000000001" in asins:
+        raise BadRequest("InvalidInput: B000000001 is an invalid ASIN for marketplace X")
+      if not state["throttled"]:
+        state["throttled"] = True
+        raise Throttled("slow down")
+      return {a: {"asin": a} for a in asins}
+
+  out = Task(None, ProductService(), "DE", ["B000000001", "B000000002"], WORKER, max_retries=2).run()
+  assert out["asins_invalid"] == ["B000000001"] and out["asins_saved"] == ["B000000002"]

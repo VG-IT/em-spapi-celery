@@ -126,6 +126,40 @@ def test_catalog_fill_saves_like_the_bulk_task_and_reports_each_row():
   assert stats['submitted'] == 2 and stats['with_weight'] == 1
 
 
+def test_catalog_fill_reports_an_invalid_asin_alone_and_fetches_the_rest():
+  """searchCatalogItems rejects the whole request for one invalid ASIN: that
+  row alone is not found; the others are asked for again and fetched."""
+  from dropshipping.spapi.exceptions import SellingApiInvalidAsinException
+
+  self = task_self(hostname='catalog-worker@mi01eu')
+  self.product_service = ProductService()
+  client = mock.MagicMock()
+  client.submit_catalog_fetch_results.return_value = {'updated': 3, 'ignored': []}
+  rows = [
+    {'id': 31, 'source_product_id': 'B000000001', 'marketplace': 'DE'},
+    {'id': 32, 'source_product_id': 'B000000002', 'marketplace': 'DE'},
+    {'id': 33, 'source_product_id': 'B000000003', 'marketplace': 'DE'},
+  ]
+
+  def search(spapi, marketplace, asins):
+    if 'B000000002' in asins:
+      message = 'B000000002 is an invalid ASIN for marketplace A1PA6795UKMFR9'
+      raise SellingApiInvalidAsinException([{'code': 'InvalidInput', 'message': message}], None)
+    return {asin: {'asin': asin, 'weight': 0.4, 'lwh': 0} for asin in asins}
+
+  with mock.patch('em_tasks.live_offers.build_client', return_value=client), \
+       mock.patch('em_tasks.tasks.spapi_update_catalog_items_task.SpapiUpdateCatalogItemsTask.search_catalog_items',
+                  autospec=True, side_effect=lambda task, *args: search(*args)) as searched:
+    run(spapi_catalog_fill, self, 'DE', rows)
+
+  assert searched.call_count == 2
+  results = {r['id']: r for r in client.submit_catalog_fetch_results.call_args[0][0]}
+  assert results[31]['outcome'] == 'fetched' and results[33]['outcome'] == 'fetched'
+  assert results[32]['outcome'] == 'not_found' and 'invalid ASIN' in results[32]['error']
+  assert sorted(d['_id'] for d in self.product_service.saved['amz_products_api_de_v2']) == ['B000000001', 'B000000003']
+  assert [d['_id'] for d in self.product_service.saved['amz_products_missing']] == ['de:B000000002']
+
+
 def test_catalog_fill_releases_rows_after_max_retries():
   from sp_api.base.exceptions import SellingApiRequestThrottledException
 

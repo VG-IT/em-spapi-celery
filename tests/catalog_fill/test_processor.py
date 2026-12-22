@@ -144,3 +144,28 @@ def test_wrong_marketplace_and_bad_asin_are_not_fetched():
   assert calls[0][1] == ["B000000001"]
   got = by_id(client)
   assert got[7]["release"] is True and got[8]["outcome"] == "not_found"
+
+
+def test_invalid_asin_is_not_found_and_the_rest_keep_their_outcome():
+  client = FakeClient()
+  outcome = {
+    "api_failed": 0,
+    "asins_saved": ["B000000001"],
+    "asins_missing": ["B000000003"],
+    "asins_invalid": ["B000000002"],
+    "asins_with_weight": [],
+    "asins_with_dimensions": [],
+  }
+  p, _ = processor(outcome, client)
+  p.process("DE", rows("DE", ASINS))
+  out = by_id(client)
+  assert out[1]["outcome"] == "fetched"
+  assert out[2]["outcome"] == "not_found" and "invalid ASIN" in out[2]["error"]
+  assert out[3]["outcome"] == "not_found" and out[3]["error"] == "SP-API returned no item"
+
+
+def test_api_failure_carries_the_error():
+  client = FakeClient()
+  p, _ = processor({"api_failed": 1, "api_error": "BadRequest: bad marketplace"}, client)
+  p.process("DE", rows("DE", ASINS[:1]))
+  assert by_id(client)[1]["error"] == "SP-API catalog request failed: BadRequest: bad marketplace"

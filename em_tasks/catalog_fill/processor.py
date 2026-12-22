@@ -71,7 +71,7 @@ class CatalogFillProcessor:
   ):
     """``task_factory(marketplace, asins, worker)`` → object whose ``run()``
     returns the SpapiUpdateCatalogItemsTask stats dict (``api_failed``,
-    ``asins_saved``, ``asins_missing``, ``asins_with_weight``,
+    ``asins_saved``, ``asins_missing``, ``asins_invalid``, ``asins_with_weight``,
     ``asins_with_dimensions``). ``retry_errors``: throttling / server errors
     left after the task's own retries (rows released); ``auth_errors``:
     credentials refused (rows released, ProviderAuthError raised)."""
@@ -137,13 +137,13 @@ class CatalogFillProcessor:
   @staticmethod
   def _map(by_asin: Mapping[str, list[int]], outcome: Mapping[str, Any]) -> list[dict]:
     if outcome.get("api_failed"):
-      return [
-        _result(i, UNKNOWN, "SP-API catalog request failed")
-        for ids in by_asin.values()
-        for i in ids
-      ]
+      error = "SP-API catalog request failed"
+      if outcome.get("api_error"):
+        error = f"{error}: {outcome['api_error']}"
+      return [_result(i, UNKNOWN, error) for ids in by_asin.values() for i in ids]
     upper = lambda key: {str(a).upper() for a in outcome.get(key) or []}  # noqa: E731
     saved, missing = upper("asins_saved"), upper("asins_missing")
+    invalid = upper("asins_invalid")
     weight, dims = upper("asins_with_weight"), upper("asins_with_dimensions")
     results = []
     for asin, ids in by_asin.items():
@@ -153,6 +153,12 @@ class CatalogFillProcessor:
             _result(
               row_id, FETCHED, has_weight=asin in weight, has_dimensions=asin in dims
             )
+          )
+        elif asin in invalid:
+          # Looked up apart from the rest of the request: only this row is
+          # answered not found, the others keep their own outcome.
+          results.append(
+            _result(row_id, NOT_FOUND, "SP-API: invalid ASIN for the marketplace")
           )
         elif asin in missing:
           results.append(_result(row_id, NOT_FOUND, "SP-API returned no item"))
