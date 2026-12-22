@@ -2,7 +2,7 @@
 products em-ops found incomplete.
 
 Flow (contract: live offer checks v2): em-ops asks em-products for catalog
-fetches → the dispatcher (em-celery ``catalog_fill_dispatch``) claims them per
+fetches → the dispatcher (amz-offers-task-sender ``amz_live_dispatch``) claims them per
 marketplace and enqueues them at priority 0 (the base list, ahead of the bulk
 refreshes on ``:9``) on the bulk catalog queue ``SpapiCatalogItemsUpdate_<MP>``
 → the catalog worker on that marketplace's SP-API deployment runs

@@ -1,7 +1,7 @@
 """Checks the live offer rows one Celery task was given and posts each result
 to em-products as soon as that product was fetched.
 
-The dispatcher (em-celery ``live_offer_dispatch``) claims checks from
+The dispatcher (amz-offers-task-sender ``amz_live_dispatch``) claims checks from
 em-products and puts each SP-API row of one marketplace as its own message on
 ``SpapiSingleItemOfferUpdate_<MP>`` at priority 0 (that marketplace's SP-API
 server). Nothing here calls em-ops.

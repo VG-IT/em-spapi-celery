@@ -65,7 +65,7 @@ SP-API 使用**令牌桶**：
 
 本项目 `spapi_update_single_item_offer`（由 CLI `spapi_fetch_item_offers` 入队）使用。它是与 `getItemOffersBatch` **独立的 operation**，各占一份 Usage Plan；两者速率配额**不叠加**，但同时消费同一套 `[spapi]` 凭证。
 
-实时报价检查 `live_offer_check_spapi`（em-celery 派单，`SpapiSingleItemOfferUpdate_<MP>` 优先级 0，每条消息 1 个 ASIN）也只用 `getItemOffers`，与单 ASIN 刷新在同一个 offer worker 进程里共用这份配额。两个任务的 Celery `rate_limit` 各是 30/m、互不相干，所以进程内所有 `getItemOffers` 请求再经过同一个节流器 `GET_ITEM_OFFERS_PACER`（`em_tasks/live_offers/providers/spapi.py`），间隔至少 2 秒。
+实时报价检查 `live_offer_check_spapi`（amz-offers-task-sender 派单，`SpapiSingleItemOfferUpdate_<MP>` 优先级 0，每条消息 1 个 ASIN）也只用 `getItemOffers`，与单 ASIN 刷新在同一个 offer worker 进程里共用这份配额。两个任务的 Celery `rate_limit` 各是 30/m、互不相干，所以进程内所有 `getItemOffers` 请求再经过同一个节流器 `GET_ITEM_OFFERS_PACER`（`em_tasks/live_offers/providers/spapi.py`），间隔至少 2 秒。
 
 **① 官方配额（Amazon 服务端，全局）**
 
