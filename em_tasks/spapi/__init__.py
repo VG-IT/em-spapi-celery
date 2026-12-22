@@ -136,7 +136,8 @@ class Spapi():
 
         break
       except SellingApiBadRequestException as e:
-        msg = e.message.lower()
+        # .message is unset when SP-API sent an empty error list.
+        msg = (getattr(e, 'message', None) or '').lower()
         if 'invalid asin' in msg:
           raise SellingApiInvalidAsinException(e.error, e.headers)
 

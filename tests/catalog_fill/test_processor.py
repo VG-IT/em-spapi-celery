@@ -164,6 +164,22 @@ def test_invalid_asin_is_not_found_and_the_rest_keep_their_outcome():
   assert out[3]["outcome"] == "not_found" and out[3]["error"] == "SP-API returned no item"
 
 
+def test_unresolved_asin_is_released_without_counting_an_attempt():
+  client = FakeClient()
+  outcome = {
+    "api_failed": 0,
+    "asins_saved": ["B000000001"],
+    "asins_missing": [],
+    "asins_invalid": ["B000000002"],
+    "asins_unresolved": ["B000000003"],
+  }
+  p, _ = processor(outcome, client)
+  p.process("DE", rows("DE", ASINS))
+  out = by_id(client)
+  assert out[1]["outcome"] == "fetched" and out[2]["outcome"] == "not_found"
+  assert out[3]["outcome"] == "unknown" and out[3]["release"] is True
+
+
 def test_api_failure_carries_the_error():
   client = FakeClient()
   p, _ = processor({"api_failed": 1, "api_error": "BadRequest: bad marketplace"}, client)
