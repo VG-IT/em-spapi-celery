@@ -60,6 +60,9 @@ class OfferCheckResult:
   result: dict[str, Any] = field(default_factory=dict)
   error: str | None = None
   checked_at: dt.datetime = field(default_factory=utc_now)
+  # The listing's offers (OfferRecorder), what em-products prices the product
+  # from; None when they are not known.
+  offers: list[dict[str, Any]] | None = None
   # Not checked because of the worker, not the listing (throttled, skipped,
   # credentials refused): em-products requeues it without counting an attempt.
   release: bool = False
@@ -90,6 +93,8 @@ class OfferCheckResult:
         payload[key] = value
     if self.result:
       payload["result"] = self.result
+    if self.offers is not None:
+      payload["offers"] = self.offers
     if self.error:
       payload["error"] = str(self.error)[:MAX_ERROR_LENGTH]
     if self.release and self.availability == UNKNOWN:

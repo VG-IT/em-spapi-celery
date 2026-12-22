@@ -49,18 +49,22 @@ def build_client(config: Mapping[str, Any]):
 def build_processor(
   config: Mapping[str, Any],
   spapi_products_api_factory: Callable[[str], Any],
+  recorder: Any = None,
 ) -> LiveOfferCheckProcessor:
   """Processor that checks SP-API rows with this deployment's ``[spapi]``
   credentials (``spapi_products_api_factory(marketplace)`` returns the
   products API). ``[live_offer_check] spapi_enabled = false`` switches it off:
-  the rows are then released back to em-products."""
+  the rows are then released back to em-products. ``recorder``: see
+  ``SpapiOfferProvider``."""
   from em_tasks.live_offers.providers.spapi import SpapiOfferProvider
 
   settings = config.get("live_offer_check") or {}
 
   providers: dict[str, Any] = {}
   if _enabled(settings.get("spapi_enabled", "true")):
-    providers["spapi"] = SpapiOfferProvider(spapi_products_api_factory)
+    providers["spapi"] = SpapiOfferProvider(
+      spapi_products_api_factory, recorder=recorder
+    )
   return LiveOfferCheckProcessor(build_client(config), providers)
 
 

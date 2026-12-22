@@ -66,7 +66,10 @@ def test_offer_check_uses_this_hosts_products_api():
   with mock.patch.object(live_tasks, 'build_processor', return_value=processor) as build:
     assert run(live_offer_check_spapi, self, 'UK', rows) == {'received': 1}
     run(live_offer_check_spapi, self, 'UK', rows)
-  build.assert_called_once_with(CFG, spapi_products_api_factory=self.spapi.get_products_api)
+  build.assert_called_once_with(CFG, spapi_products_api_factory=self.spapi.get_products_api, recorder=mock.ANY)
+  recorder = build.call_args.kwargs['recorder']
+  assert recorder.convert == self.spapi.convert_item_offers
+  assert recorder.offer_service() is self.offer_service
   processor.process.assert_called_with('spapi', rows, marketplace='UK')
 
 

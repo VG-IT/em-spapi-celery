@@ -137,11 +137,14 @@ class SpapiOfferProvider(OfferProvider):
     throttle_retry_sleep: float = 2.0,
     sleep: Callable[[float], None] = time.sleep,
     pacer: RequestPacer | None = None,
+    recorder: Any = None,
   ):
     """``products_api_factory(marketplace)`` returns an object with
     ``get_item_offers(asin, item_condition, MarketplaceId=...)``
     (python-amazon-sp-api Products), e.g.
     ``em_tasks.spapi.Spapi(credentials).get_products_api``.
+    ``recorder`` (em_tasks.live_offers.recorder.OfferRecorder) saves each
+    answer to the offer index and returns the offer list for the result.
     """
     super().__init__()
     self.products_api_factory = products_api_factory
@@ -149,6 +152,7 @@ class SpapiOfferProvider(OfferProvider):
     self.throttle_retry_sleep = throttle_retry_sleep
     self.sleep = sleep
     self.pacer = pacer or GET_ITEM_OFFERS_PACER
+    self.recorder = recorder
 
   def check(
     self,
@@ -224,14 +228,24 @@ class SpapiOfferProvider(OfferProvider):
             raise ProviderAuthError(f"SP-API authorization: {message}") from error
           raise
         # Same reading as an item status of a batch response.
-        return self.parse_item(
+        result = self.parse_item(
           check_id,
           {"status": {"statusCode": code}, "body": {"errors": _errors(error)}},
         )
+        return self._record(marketplace, asin, None, result)
     payload = getattr(response, "payload", response)
-    return self.parse_item(
+    result = self.parse_item(
       check_id, {"status": {"statusCode": 200}, "body": {"payload": payload}}
     )
+    return self._record(marketplace, asin, payload, result)
+
+  def _record(
+    self, marketplace: str, asin: str, payload: Any, result: OfferCheckResult
+  ) -> OfferCheckResult:
+    """Only settled answers: a failed fetch says nothing about the offers."""
+    if self.recorder is not None and result.availability in (IN_STOCK, OOS, ENDED):
+      result.offers = self.recorder.record(marketplace, asin, payload)
+    return result
 
   @classmethod
   def parse_item(cls, check_id: int, item: Mapping[str, Any]) -> OfferCheckResult:

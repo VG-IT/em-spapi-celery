@@ -240,15 +240,7 @@ class Spapi():
         response = sp_products_api.get_item_offers(
           asin, condition, MarketplaceId=marketplace_id)
 
-        batch_like = SimpleNamespace(payload={'responses': [{
-          'request': {
-            'Asin': asin,
-            'MarketplaceId': marketplace_id,
-            'ItemCondition': condition,
-          },
-          'body': {'payload': response.payload},
-        }]})
-        offers = self.sp_item_offer_batch_converter.convert(batch_like)
+        offers = self.convert_item_offers(marketplace, asin, response.payload, condition)
         if offers and isinstance(offers, dict) and add_default_offer:
           if asin not in offers:
             # 'missing': the response said nothing about the ASIN, so the
@@ -274,6 +266,19 @@ class Spapi():
           raise e
 
     return offers
+
+  def convert_item_offers(self, marketplace, asin, payload, condition='New'):
+    """One getItemOffers payload as ``{asin: {asin, offers, summary, time}}``,
+    the document shape of the batch path."""
+    batch_like = SimpleNamespace(payload={'responses': [{
+      'request': {
+        'Asin': asin,
+        'MarketplaceId': marketplaceIdList[marketplace.upper()],
+        'ItemCondition': condition,
+      },
+      'body': {'payload': payload},
+    }]})
+    return self.sp_item_offer_batch_converter.convert(batch_like)
 
   def get_locale(self, marketplace):
     marketplace = marketplace.upper()

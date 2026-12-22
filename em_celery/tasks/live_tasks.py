@@ -17,7 +17,9 @@ queue, consumed by the offer worker ahead of the ``:1`` to ``:9`` single-ASIN
 refreshes (this project's senders default to 9), and answered with one
 getItemOffers request (never getItemOffersBatch). All getItemOffers requests
 of the process, live checks and single-ASIN refreshes, wait on one pacer (two
-seconds apart). Catalog fill likewise shares the bulk catalog queue at
+seconds apart). Each answer is also written to the lowest_offer_listings ES
+index, like a refresh: the bulk repricer reads that index and would otherwise
+undo the price em-products sets from the check. Catalog fill likewise shares the bulk catalog queue at
 priority 0 (up to 20 ASINs per message): the catalog worker takes it ahead of
 the bulk catalog refreshes (``:9``).
 
@@ -42,6 +44,7 @@ from celery.utils.log import get_task_logger
 
 from em_tasks.catalog_fill import build_processor as build_catalog_processor
 from em_tasks.live_offers import WorkerJob, build_processor
+from em_tasks.live_offers.recorder import OfferRecorder
 
 from em_celery.tasks.base import BaseTask
 from em_celery.tasks.worker_meta import build_worker_meta
@@ -84,7 +87,8 @@ def _job(task, kind, factory, label):
 
 
 def _build_offer_processor(task):
-  return build_processor(task.cfg, spapi_products_api_factory=task.spapi.get_products_api)
+  recorder = OfferRecorder(task.spapi.convert_item_offers, lambda: task.offer_service)
+  return build_processor(task.cfg, spapi_products_api_factory=task.spapi.get_products_api, recorder=recorder)
 
 
 def _build_catalog_processor(task):
