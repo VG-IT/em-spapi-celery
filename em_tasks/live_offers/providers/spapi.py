@@ -143,8 +143,9 @@ class SpapiOfferProvider(OfferProvider):
     ``get_item_offers(asin, item_condition, MarketplaceId=...)``
     (python-amazon-sp-api Products), e.g.
     ``em_tasks.spapi.Spapi(credentials).get_products_api``.
-    ``recorder`` (em_tasks.live_offers.recorder.OfferRecorder) saves each
-    answer to the offer index and returns the offer list for the result.
+    ``recorder`` (em_tasks.live_offers.recorder.OfferRecorder) reads the
+    offer list for the result, and saves each answer to the offer index
+    after ``on_result`` had it.
     """
     super().__init__()
     self.products_api_factory = products_api_factory
@@ -185,8 +186,9 @@ class SpapiOfferProvider(OfferProvider):
         continue
       if api is None:
         api = self.products_api_factory(marketplace)
+      row = None
       try:
-        result = self._check_one(api, marketplace, check.id, asin)
+        result, row = self._check_one(api, marketplace, check.id, asin)
       except ProviderAuthError:
         raise
       except ProviderThrottled as error:
@@ -200,11 +202,15 @@ class SpapiOfferProvider(OfferProvider):
           check.id, f"{type(error).__name__}: {error}"
         )
       self._emit(results, result, on_result)
+      if row is not None:  # last: a slow index must not hold the result up
+        self.recorder.save(marketplace, asin, row)
     return results
 
   def _check_one(
     self, api: Any, marketplace: str, check_id: int, asin: str
-  ) -> OfferCheckResult:
+  ) -> tuple[OfferCheckResult, dict[str, Any] | None]:
+    """The result and the row to save to the offer index (None: nothing to
+    save)."""
     for attempt in (1, 2):
       self.pacer.wait()
       self.requests_made += 1
@@ -228,24 +234,28 @@ class SpapiOfferProvider(OfferProvider):
             raise ProviderAuthError(f"SP-API authorization: {message}") from error
           raise
         # Same reading as an item status of a batch response.
+        errors = _errors(error)
         result = self.parse_item(
-          check_id,
-          {"status": {"statusCode": code}, "body": {"errors": _errors(error)}},
+          check_id, {"status": {"statusCode": code}, "body": {"errors": errors}}
         )
-        return self._record(marketplace, asin, None, result)
+        return result, self._read_offers(marketplace, asin, result, errors=errors)
     payload = getattr(response, "payload", response)
     result = self.parse_item(
       check_id, {"status": {"statusCode": 200}, "body": {"payload": payload}}
     )
-    return self._record(marketplace, asin, payload, result)
+    return result, self._read_offers(marketplace, asin, result, payload=payload)
 
-  def _record(
-    self, marketplace: str, asin: str, payload: Any, result: OfferCheckResult
-  ) -> OfferCheckResult:
-    """Only settled answers: a failed fetch says nothing about the offers."""
-    if self.recorder is not None and result.availability in (IN_STOCK, OOS, ENDED):
-      result.offers = self.recorder.record(marketplace, asin, payload)
-    return result
+  def _read_offers(
+    self, marketplace: str, asin: str, result: OfferCheckResult, payload=None, errors=None
+  ) -> dict[str, Any] | None:
+    """Sets ``result.offers`` and returns the row they come from. Only settled
+    answers: a failed fetch says nothing about the offers."""
+    if self.recorder is None or result.availability not in (IN_STOCK, OOS, ENDED):
+      return None
+    row = self.recorder.read(marketplace, asin, payload, errors)
+    if row is not None:
+      result.offers = self.recorder.offers(row)
+    return row
 
   @classmethod
   def parse_item(cls, check_id: int, item: Mapping[str, Any]) -> OfferCheckResult:

@@ -7,6 +7,7 @@ from logging.handlers import RotatingFileHandler
 from pydispatch import dispatcher
 
 from dropshipping.signals import invalid_asin
+from dropshipping.utils.es_service import make_elasticsearch_client
 from dropshipping.utils.offer_services import EsOfferService
 from em_tasks.spapi import Spapi
 from em_tasks.utils.product_service import ProductService
@@ -38,11 +39,16 @@ def get_product_service():
   return ProductService(
     product_cfg['host'], product_cfg['port'], product_cfg['user'], product_cfg['password'])
 
-def get_offer_service():
+def get_offer_service(**client_options):
+  """``client_options``: elasticsearch client options (timeout, max_retries)
+  other than the defaults."""
   config = get_config()
   offer_cfg = config['offer_service']
-  return EsOfferService(
-    offer_cfg['host'], offer_cfg['port'], offer_cfg['user'], offer_cfg['password'])
+  args = (offer_cfg['host'], offer_cfg['port'], offer_cfg['user'], offer_cfg['password'])
+  service = EsOfferService(*args)
+  if client_options:
+    service.esclient = make_elasticsearch_client(*args, **client_options)
+  return service
 
 def get_offer_service_config():
   config = get_config()
