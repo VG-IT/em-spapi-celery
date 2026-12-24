@@ -66,7 +66,15 @@ def test_offer_check_uses_this_hosts_products_api():
   with mock.patch.object(live_tasks, 'build_processor', return_value=processor) as build:
     assert run(live_offer_check_spapi, self, 'UK', rows) == {'received': 1}
     run(live_offer_check_spapi, self, 'UK', rows)
-  build.assert_called_once_with(CFG, spapi_products_api_factory=self.spapi.get_products_api)
+  build.assert_called_once_with(CFG, spapi_products_api_factory=self.spapi.get_products_api, recorder=mock.ANY)
+  recorder = build.call_args.kwargs['recorder']
+  assert recorder.convert == self.spapi.convert_item_offers
+  config = {'offer_service': {'host': '127.0.0.1', 'port': 9200, 'user': '', 'password': ''}}
+  with mock.patch('em_celery.get_config', return_value=config):
+    service = recorder.build_offer_service()
+  # A client that gives up early: an ES outage must not hold the checks up.
+  assert service.esclient.transport.max_retries == 0
+  assert service.esclient.transport.kwargs['timeout'] == 5
   processor.process.assert_called_with('spapi', rows, marketplace='UK')
 
 
