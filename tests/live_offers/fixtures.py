@@ -67,6 +67,7 @@ def spapi_offer(
   fba=False,
   prime=False,
   availability_type="NOW",
+  available_date=None,
   currency="USD",
 ):
   return {
@@ -82,6 +83,7 @@ def spapi_offer(
       "minimumHours": 24,
       "maximumHours": 48,
       "availabilityType": availability_type,
+      **({"availableDate": available_date} if available_date else {}),
     },
     "ShipsFrom": {"Country": "US"},
   }

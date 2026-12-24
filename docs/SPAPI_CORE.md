@@ -281,7 +281,7 @@ responses = sp_products_api.get_item_offers_batch(requests)
 | `asin`, `country`, `condition`, `subcondition` | 标识 |
 | `product_price`, `shipping_price`, `price` | 商品价格、运费、落地价（四舍五入） |
 | `currency` | 货币代码 |
-| `shipping_time` | `{min, max}` 天数、`availability_type` |
+| `shipping_time` | `min`、`max` 天数（小时数除以 24，舍去小数）、`availability_type`；SP-API 原值 `min_hours`、`max_hours`、`available_date`（可发货日期，`FUTURE_WITH_DATE` 时才有），没有返回时不写 |
 | `rating`, `feedback` | 卖家好评率、反馈数 |
 | `domestic`, `ships_from` | 是否本国发货 |
 | `fba` | 是否 FBA |

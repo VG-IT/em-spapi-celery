@@ -60,6 +60,25 @@ def test_in_stock_saves_the_offers_and_reports_them():
   assert rows[ASIN]["offers"][0]["price"] == 21.5 and rows[ASIN]["summary"] == ""
 
 
+def test_the_shipping_time_keeps_what_sp_api_sent():
+  delayed = spapi_offer(19.0, availability_type="FUTURE_WITH_DATE", available_date="2027-01-05T00:00:00Z", prime=True)
+  bare = {k: v for k, v in spapi_offer(20.0).items() if k != "ShippingTime"}
+  payload = spapi_offers_payload(ASIN, [delayed, spapi_offer(19.5), bare])
+  service = OfferService()
+  result = check(FakeProductsApi({ASIN: spapi_item(ASIN, payload=payload)}), service)
+
+  hours = {"min": 1, "max": 2, "min_hours": 24, "max_hours": 48}
+  expected = [
+    {**hours, "availability_type": "FUTURE_WITH_DATE", "available_date": "2027-01-05T00:00:00Z"},
+    {**hours, "availability_type": "NOW"},
+    {"min": 0, "max": 0, "availability_type": None},
+  ]
+  offers = result.to_payload()["offers"]
+  assert [o["shipping_time"] for o in offers] == expected
+  assert [o["shipping_time"] for o in service.saved[0][1][ASIN]["offers"]] == expected
+  assert (offers[0]["is_featured_merchant"], offers[0]["prime_information"]["is_prime"]) == (True, True)
+
+
 def test_the_saved_document_is_the_one_a_refresh_writes(monkeypatch):
   """Through the real ES offer service: same index, id and source as the
   single-ASIN refresh of the same response (the time is that of the save)."""
