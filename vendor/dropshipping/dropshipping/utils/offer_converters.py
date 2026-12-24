@@ -282,6 +282,26 @@ class EsBuyBoxOfferConverter(EsOfferConverter):
         return result
 
 
+def sp_shipping_time(item_offer):
+    """ShippingTime of an SP-API offer. min and max are whole days, rounded
+    down, as the offer filters read them; min_hours, max_hours and
+    available_date are what SP-API sent, left out when it sent none.
+    available_date: when an offer that cannot ship now (FUTURE_WITH_DATE) can."""
+    shipping_time = item_offer.get('ShippingTime') or {}
+    result = {
+        'min': int((shipping_time.get('minimumHours') or 0) / 24),
+        'max': int((shipping_time.get('maximumHours') or 0) / 24),
+        'availability_type': shipping_time.get('availabilityType', None),
+    }
+    raw = {
+        'min_hours': shipping_time.get('minimumHours'),
+        'max_hours': shipping_time.get('maximumHours'),
+        'available_date': shipping_time.get('availableDate'),
+    }
+    result.update({key: value for key, value in raw.items() if value is not None})
+    return result
+
+
 class SpItemOfferConverter(OfferConverter):
     def convert(self, data):
         result = dict()
@@ -321,11 +341,6 @@ class SpItemOfferConverter(OfferConverter):
                 if currency is None:
                     continue
 
-                shipping_time = item_offer.get('ShippingTime', d)
-                shipping_time_min = int(shipping_time.get("minimumHours", 0) / 24)
-                shipping_time_max = int(shipping_time.get("maximumHours", 0) / 24)
-                availability_type = shipping_time.get("availabilityType", None)
-
                 seller_feedback_rating = item_offer.get('SellerFeedbackRating', d)
                 rating = {
                     'min': seller_feedback_rating.get('SellerPositiveFeedbackRating', 0),
@@ -350,11 +365,7 @@ class SpItemOfferConverter(OfferConverter):
                     'product_price': product_price,
                     'shipping_price': shipping_price,
                     'price': landed_price,
-                    'shipping_time': {
-                        'min': shipping_time_min,
-                        'max': shipping_time_max,
-                        'availability_type': availability_type,
-                    },
+                    'shipping_time': sp_shipping_time(item_offer),
                     'rating': rating,
                     'feedback': feedback,
                     'domestic': domestic,
@@ -442,11 +453,6 @@ class SpItemOfferBatchConverter(OfferConverter):
                 if currency is None:
                     continue
 
-                shipping_time = item_offer.get('ShippingTime', d)
-                shipping_time_min = int(shipping_time.get("minimumHours", 0) / 24)
-                shipping_time_max = int(shipping_time.get("maximumHours", 0) / 24)
-                availability_type = shipping_time.get("availabilityType", None)
-
                 seller_feedback_rating = item_offer.get('SellerFeedbackRating', d)
                 rating = {
                     'min': seller_feedback_rating.get('SellerPositiveFeedbackRating', 0),
@@ -473,11 +479,7 @@ class SpItemOfferBatchConverter(OfferConverter):
                     'product_price': product_price,
                     'shipping_price': shipping_price,
                     'price': landed_price,
-                    'shipping_time': {
-                        'min': shipping_time_min,
-                        'max': shipping_time_max,
-                        'availability_type': availability_type,
-                    },
+                    'shipping_time': sp_shipping_time(item_offer),
                     'rating': rating,
                     'feedback': feedback,
                     'domestic': domestic,

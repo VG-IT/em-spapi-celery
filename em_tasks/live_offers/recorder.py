@@ -18,7 +18,8 @@ CONDITION = "new"
 # After a failed save, save nothing for this long: every attempt may block the
 # worker for seconds, and the checks waiting behind it matter more.
 PAUSE_AFTER_FAILURE_SECONDS = 60.0
-# What em-products (SourcePricing) picks and prices an offer from.
+# What em-products (SourcePricing) picks and prices an offer from; the last two
+# are only kept there, to study the offers it refuses.
 FIELDS = (
   "price",
   "product_price",
@@ -33,6 +34,8 @@ FIELDS = (
   "shipping_time",
   "seller_id",
   "is_buybox_winner",
+  "is_featured_merchant",
+  "prime_information",
 )
 
 
