@@ -289,8 +289,8 @@ def sp_shipping_time(item_offer):
     available_date: when an offer that cannot ship now (FUTURE_WITH_DATE) can."""
     shipping_time = item_offer.get('ShippingTime') or {}
     result = {
-        'min': int(shipping_time.get('minimumHours', 0) / 24),
-        'max': int(shipping_time.get('maximumHours', 0) / 24),
+        'min': int((shipping_time.get('minimumHours') or 0) / 24),
+        'max': int((shipping_time.get('maximumHours') or 0) / 24),
         'availability_type': shipping_time.get('availabilityType', None),
     }
     raw = {

@@ -63,7 +63,9 @@ def test_in_stock_saves_the_offers_and_reports_them():
 def test_the_shipping_time_keeps_what_sp_api_sent():
   delayed = spapi_offer(19.0, availability_type="FUTURE_WITH_DATE", available_date="2027-01-05T00:00:00Z", prime=True)
   bare = {k: v for k, v in spapi_offer(20.0).items() if k != "ShippingTime"}
-  payload = spapi_offers_payload(ASIN, [delayed, spapi_offer(19.5), bare])
+  nulls = {**spapi_offer(20.5), "ShippingTime": {"minimumHours": None, "maximumHours": None, "availabilityType": "NOW"}}
+  null = {**spapi_offer(21.0), "ShippingTime": None}
+  payload = spapi_offers_payload(ASIN, [delayed, spapi_offer(19.5), bare, nulls, null])
   service = OfferService()
   result = check(FakeProductsApi({ASIN: spapi_item(ASIN, payload=payload)}), service)
 
@@ -71,6 +73,8 @@ def test_the_shipping_time_keeps_what_sp_api_sent():
   expected = [
     {**hours, "availability_type": "FUTURE_WITH_DATE", "available_date": "2027-01-05T00:00:00Z"},
     {**hours, "availability_type": "NOW"},
+    {"min": 0, "max": 0, "availability_type": None},
+    {"min": 0, "max": 0, "availability_type": "NOW"},
     {"min": 0, "max": 0, "availability_type": None},
   ]
   offers = result.to_payload()["offers"]
