@@ -1,11 +1,14 @@
 # -*- coding: utf-8 -*-
 """Single-ASIN offer fetch via getItemOffers must match the batch path."""
 
+import json
 import unittest
 from types import SimpleNamespace
 from unittest import mock
 
 from click.testing import CliRunner
+
+from dropshipping.utils.offer_services import EsOfferService
 
 from em_tasks.spapi import Spapi, marketplaceIdList
 from em_tasks.tasks.spapi_update_item_offers_task import SpapiUpdateItemOffersTask
@@ -168,6 +171,47 @@ class SingleItemOfferTaskTest(unittest.TestCase):
     self.assertEqual('new', condition)
     self.assertEqual([ASIN], list(offers.keys()))
     self.assertEqual(2, len(offers[ASIN]['offers']))
+
+  def test_batch_mode_saves_the_shipping_time_as_sent(self):
+    delayed = 'B000000002'
+    delayed_payload = _single_payload()
+    delayed_payload['ASIN'] = delayed
+    delayed_payload['Offers'][0]['ShippingTime'] = {
+      'minimumHours': 0,
+      'maximumHours': 36,
+      'availabilityType': 'FUTURE_WITH_DATE',
+      'availableDate': '2027-01-05T00:00:00Z',
+    }
+    spapi, fake_api = build_spapi(None)
+    responses = _batch_envelope(_single_payload())['responses']
+    [other] = _batch_envelope(delayed_payload)['responses']
+    other['request']['Asin'] = delayed
+    fake_api.get_item_offers_batch = lambda requests: SimpleNamespace(
+      payload={'responses': responses + [other]})
+    documents = []
+    service = EsOfferService('127.0.0.1', 9200, '', '')
+
+    with mock.patch.object(service, '_bulk', side_effect=lambda docs: documents.extend(docs) or True):
+      SpapiUpdateItemOffersTask(spapi, service, 'us', [ASIN, delayed], 'new').run()
+
+    shipping_times = {
+      document['_id']: [offer['shipping_time'] for offer in json.loads(document['_source']['offers'])]
+      for document in documents
+    }
+    not_sent = {'min': 0, 'max': 0, 'availability_type': None}
+    self.assertEqual({
+      ASIN: [
+        {'min': 1, 'max': 2, 'availability_type': 'NOW', 'min_hours': 24, 'max_hours': 48},
+        not_sent,
+      ],
+      delayed: [
+        {
+          'min': 0, 'max': 1, 'availability_type': 'FUTURE_WITH_DATE',
+          'min_hours': 0, 'max_hours': 36, 'available_date': '2027-01-05T00:00:00Z',
+        },
+        not_sent,
+      ],
+    }, shipping_times)
 
   def test_single_mode_rejects_multiple_asins(self):
     with self.assertRaises(ValueError):
