@@ -26,7 +26,7 @@ sudo useradd -m -s /bin/bash Admin
 sudo -u Admin bash -lc 'curl -LsSf https://astral.sh/uv/install.sh | sh'
 
 # 克隆代码（之后用 git pull 升级，不用 rsync）
-sudo -u Admin git clone https://github.com/AriseshineSky/em-spapi-celery.git /home/Admin/em-spapi-celery
+sudo -u Admin git clone https://github.com/VG-IT/em-spapi-celery.git /home/Admin/em-spapi-celery
 
 # 安装依赖 + systemd 单元（须在该 git checkout 内执行）
 sudo /home/Admin/em-spapi-celery/deploy/install.sh

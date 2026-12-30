@@ -29,7 +29,7 @@ fi
 if [[ ! -d "$APP_ROOT/.git" ]]; then
   echo "Expected a git checkout at ${APP_ROOT}." >&2
   echo "Clone first, then re-run this script:" >&2
-  echo "  sudo -u ${APP_USER} git clone <repo-url> ${APP_ROOT}" >&2
+  echo "  sudo -u ${APP_USER} git clone https://github.com/VG-IT/em-spapi-celery.git ${APP_ROOT}" >&2
   echo "  sudo ${APP_ROOT}/deploy/install.sh" >&2
   exit 1
 fi
