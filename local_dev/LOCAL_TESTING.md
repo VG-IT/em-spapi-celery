@@ -37,7 +37,7 @@ Sender 通过 `task.apply_async(..., queue=..., connection=...)` 把消息写入
 ## 0. 准备环境
 
 ```bash
-cd /home/sky/src/em-spapi-celery
+cd em-spapi-celery   # 你 clone 的仓库根目录
 
 # 安装依赖（uv，见根目录 pyproject.toml）
 uv sync
@@ -140,7 +140,7 @@ python local_dev/inspect_queue.py --broker "$BROKER_URL" --marketplace us
 **终端 A — Worker**
 
 ```bash
-cd /home/sky/src/em-spapi-celery
+cd em-spapi-celery   # 你 clone 的仓库根目录
 export BROKER_URL=redis://127.0.0.1:6379/0
 export MARKETPLACE=US
 # config.ini 中需有有效 [spapi] 凭证

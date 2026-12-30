@@ -94,7 +94,7 @@ token = <EM_PRODUCTS_API_TOKEN>
 
 ```bash
 # 需已存在 Admin 用户（install.sh 会自动安装 uv）
-sudo -u Admin git clone <repo-url> /home/Admin/em-spapi-celery
+sudo -u Admin git clone https://github.com/VG-IT/em-spapi-celery.git /home/Admin/em-spapi-celery
 sudo /home/Admin/em-spapi-celery/deploy/install.sh
 
 sudo -u Admin nano /home/Admin/.em_celery/config.ini

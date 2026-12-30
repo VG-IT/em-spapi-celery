@@ -24,6 +24,16 @@ em-spapi-celery/
 │   └── cmutils/
 ```
 
+## Development
+
+开发和提 PR 都用 **[VG-IT/em-spapi-celery](https://github.com/VG-IT/em-spapi-celery)**。生产 VM 从这个仓库的 `main` 拉代码，只推到其他 fork 的改动不会上线。
+
+```bash
+git clone https://github.com/VG-IT/em-spapi-celery.git
+cd em-spapi-celery
+git checkout -b <branch-name>
+```
+
 ## Installation
 
 项目使用 [uv](https://docs.astral.sh/uv/) 管理依赖，Python 版本见根目录 `.python-version`（当前 **3.12**）。
@@ -91,17 +101,20 @@ Testing
 -------
 
 ```bash
-uv run pytest tests/tasks tests/scheduling -q
+uv run pytest -q \
+  --ignore=tests/integration \
+  --ignore=tests/tools/test_offer_services.py \
+  --ignore=tests/tools/test_offer_services_v2.py
 ```
 
-请跑上面这个子集。直接跑 `pytest` 会在收集阶段中断：`tests/integration/`、`tests/tools/test_offer_services.py`、`tests/tools/test_offer_services_v2.py` 有已知的导入错误，与你的改动无关。
+上面排除的三处有已知的导入错误，与你的改动无关；不排除的话，`pytest` 会在收集阶段中断。
 
 本地 Redis / worker 测试见 [本地测试指南](local_dev/LOCAL_TESTING.md)。不要连生产 broker、ES 做测试。
 
 Deployment
 ----------
 
-代码合并到 `main` 后，用 Ansible 更新已有 VPS，步骤见 [deploy/README.md 的「批量升级」](deploy/README.md#批量升级ansible)。真实 IP list 不在 git 中，需从内部 Google Drive 运维文件夹下载。
+代码合并到 VG-IT 的 `main` 后，用 Ansible 更新已有 VPS，步骤见 [deploy/README.md 的「批量升级」](deploy/README.md#批量升级ansible)。真实 IP list 不在 git 中，需从内部 Google Drive 运维文件夹下载。
 
 Documentation
 -------------
