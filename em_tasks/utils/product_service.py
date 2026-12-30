@@ -170,6 +170,7 @@ class ProductService(object):
       Save web crawled products to service.
       products : list
           The same as return value of search_products
+      Returns False when the service could not be reached, True otherwise.
       """
       if not isinstance(products, list):
         products = [products]
@@ -200,12 +201,13 @@ class ProductService(object):
       while retry > 0:
         try:
           helpers.bulk(self.esclient, service_products, request_timeout=30)
-          break
+          return True
         except (ConnectionTimeout, ConnectionError, SSLError, TransportError):
           retry -= 1
           continue
         except Exception as e:
           raise e
+      return False
 
   def load_products(self, indice_name, options = {}):
     params = {

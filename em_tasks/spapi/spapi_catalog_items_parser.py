@@ -49,7 +49,7 @@ class SpapiCatalogItemsParser():
       product['attributes'] = cls.remove_items_exceed_level(product_dict.get('attributes', d), 5)
 
       images = []
-      for img in product_dict['images'][0]['images']:
+      for img in (product_dict.get('images') or [{}])[0].get('images') or []:
         images.append(img['link'])
 
       try:

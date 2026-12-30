@@ -38,6 +38,7 @@ DEFAULT_TIMEOUT = 15
 PRODUCT_SOURCES_PATH = "/api/v1/product_sources"
 OFFER_CHECKS_PATH = "/api/v1/offer_checks"
 CATALOG_FETCHES_PATH = "/api/v1/catalog_fetches"
+CATALOG_SEARCHES_PATH = "/api/v1/catalog_searches"
 MAX_OFFER_CHECK_RESULTS = 500
 MAX_CATALOG_FETCH_RESULTS = 500
 SOURCE_OFFERS_PATH = "/api/v1/source_offers"
@@ -238,6 +239,41 @@ class Client:
     response = self._request(
       "POST", f"{CATALOG_FETCHES_PATH}/results", json_body={"results": rows}
     )
+    return response.get("data", {}) if isinstance(response, dict) else {}
+
+  def claim_catalog_searches(
+    self,
+    marketplaces: Sequence[str] | None = None,
+    limit: int = 10,
+    worker: str | None = None,
+    lease_seconds: int | None = None,
+  ) -> list[dict[str, Any]]:
+    """Claim pending keyword searches (at most 50; lease: 60..3600 seconds,
+    default 1800).
+
+    Returns ``[{id, marketplace, keywords, category_id, pages, attempts}, ...]``.
+    """
+    body: dict[str, Any] = {"limit": int(limit)}
+    if marketplaces:
+      body["marketplaces"] = [str(m).upper() for m in marketplaces]
+    if worker:
+      body["worker"] = worker
+    if lease_seconds is not None:
+      body["lease_seconds"] = int(lease_seconds)
+    response = self._request("POST", f"{CATALOG_SEARCHES_PATH}/claim", json_body=body)
+    data = response.get("data", {}) if isinstance(response, dict) else {}
+    return list(data.get("searches") or [])
+
+  def submit_catalog_search_results(self, results: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """Report searches, at most 50 per call. Each row: ``{id, outcome:
+    found|unknown, asins?, total_results?, error?, release?}``.
+
+    Returns ``{updated: n, ignored: [ids]}``.
+    """
+    rows = list(results)
+    if not rows:
+      return {"updated": 0, "ignored": []}
+    response = self._request("POST", f"{CATALOG_SEARCHES_PATH}/results", json_body={"results": rows})
     return response.get("data", {}) if isinstance(response, dict) else {}
 
   def _build_retry(self, retry_option: Any) -> Retry:
