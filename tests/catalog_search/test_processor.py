@@ -1,8 +1,7 @@
 from __future__ import annotations
 
-from types import SimpleNamespace
-
 import pytest
+from sp_api.base import ApiResponse
 
 from em_tasks.catalog_search.processor import CatalogSearchProcessor
 from em_tasks.live_offers.models import ProviderAuthError
@@ -26,10 +25,11 @@ class FakeClient:
 
 
 def page(asins, token=None, total=None):
-  payload = {"items": [{"asin": a} for a in asins], "numberOfResults": total}
+  # The real response class: it keeps the pagination outside the payload.
+  body = {"items": [{"asin": a} for a in asins], "numberOfResults": total}
   if token:
-    payload["pagination"] = {"nextToken": token}
-  return SimpleNamespace(payload=payload)
+    body["pagination"] = {"nextToken": token}
+  return ApiResponse(**body, headers={})
 
 
 def build(answers):
@@ -97,3 +97,19 @@ def test_a_search_of_another_marketplace_goes_back():
   processor, client, calls, _ = build([])
   processor.process("DE", [row(marketplace="JP")])
   assert client.results[0]["release"] is True and calls == []
+
+
+def test_products_that_could_not_be_stored_are_no_result():
+  processor, client, _, _ = build([page(["B1"], "t2")])
+  processor.save = lambda index, products: False
+  stats = processor.process("DE", [row()])
+  assert client.results[0]["outcome"] == "unknown" and "release" not in client.results[0]
+  assert (stats.found, len(stats.errors)) == (0, 1)
+
+
+@pytest.mark.parametrize("images", [[], None, [{"images": []}], [{}]])
+def test_a_product_without_images_does_not_fail_the_page(images):
+  from em_tasks.spapi.spapi_catalog_items_parser import SpapiCatalogItemsParser
+
+  item = {"asin": "B1", "images": images, "salesRanks": [], "attributes": {"item_name": [{"value": "Kanne"}]}}
+  assert list(SpapiCatalogItemsParser.parse(ApiResponse(items=[item], headers={}))) == ["B1"]

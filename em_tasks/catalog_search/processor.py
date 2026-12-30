@@ -106,10 +106,15 @@ class CatalogSearchProcessor:
       # Page by page: what was found stays collected when a later page fails.
       self._save(marketplace, products)
       asins.update(dict.fromkeys(products))
-      token = (payload.get("pagination") or {}).get("nextToken")
+      token = self._next_token(response)
       if not token:
         break
     return {"id": row["id"], "outcome": FOUND, "asins": list(asins), "total_results": total}
+
+  @staticmethod
+  def _next_token(response: Any) -> str | None:
+    """python-amazon-sp-api takes ``pagination`` out of the payload."""
+    return getattr(response, "next_token", None) or (getattr(response, "pagination", None) or {}).get("nextToken")
 
   def _save(self, marketplace: str, products: Mapping[str, dict]) -> None:
     """As SpapiUpdateCatalogItemsTask saves a refreshed product."""
@@ -119,7 +124,9 @@ class CatalogSearchProcessor:
     for product in products.values():
       product["_id"] = product["asin"]
       product["time"] = now
-    self.save("amz_products_api_{}_v2".format(marketplace.lower()), list(products.values()))
+    if self.save("amz_products_api_{}_v2".format(marketplace.lower()), list(products.values())) is False:
+      # em-ops filters what is stored: ASINs without a document are no result.
+      raise RuntimeError("products could not be stored")
 
   @staticmethod
   def _unknown(row_id: Any, error: str) -> dict[str, Any]:
