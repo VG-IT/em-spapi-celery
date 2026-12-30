@@ -32,7 +32,7 @@ def page(asins, token=None, total=None):
   return ApiResponse(**body, headers={})
 
 
-def build(answers):
+def build(answers, **options):
   calls, saved = [], []
   client = FakeClient()
 
@@ -46,7 +46,7 @@ def build(answers):
   processor = CatalogSearchProcessor(
     client, search, lambda r: {i["asin"]: dict(i) for i in r.payload["items"]},
     lambda index, products: saved.append((index, [p["_id"] for p in products])),
-    retry_errors=(Throttled,), auth_errors=(Forbidden,), sleep=lambda s: None,
+    retry_errors=(Throttled,), auth_errors=(Forbidden,), sleep=lambda s: None, **options,
   )
   return processor, client, calls, saved
 
@@ -105,6 +105,34 @@ def test_products_that_could_not_be_stored_are_no_result():
   stats = processor.process("DE", [row()])
   assert client.results[0]["outcome"] == "unknown" and "release" not in client.results[0]
   assert (stats.found, len(stats.errors)) == (0, 1)
+
+
+@pytest.mark.parametrize("answer", [None, ApiResponse(headers={})])
+def test_a_refused_page_is_not_an_empty_search(answer):
+  processor, client, _, _ = build([answer, page(["B1"], "t2"), answer])
+  stats = processor.process("DE", [row(), row(id=2)])
+  assert [(r["id"], r["outcome"], r.get("release")) for r in client.results] == [(1, "unknown", None), (2, "unknown", None)]
+  assert "page 1" in client.results[0]["error"] and "page 2" in client.results[1]["error"]
+  assert (stats.found, len(stats.errors)) == (0, 2)
+
+
+def test_a_search_that_takes_too_long_stops_and_counts():
+  times = iter([0, 599, 600])
+  processor, client, calls, saved = build([page(["B1"], "t2"), page(["B2"], "t3")], clock=lambda: next(times))
+  processor.process("DE", [row()])
+  assert (len(calls), len(saved)) == (2, 2)
+  assert client.results == [
+    {"id": 1, "outcome": "unknown", "error": "TimeoutError: stopped after 2 of 5 pages in 600 seconds"}]
+
+
+def test_a_result_that_could_not_be_posted_is_an_error_of_the_task():
+  processor, client, _, _ = build([page(["B1"])])
+
+  def refuse(rows):
+    raise RuntimeError("HTTP 500")
+
+  client.submit_catalog_search_results = refuse
+  assert processor.process("DE", [row()]).errors == ["submit: HTTP 500"]
 
 
 @pytest.mark.parametrize("images", [[], None, [{"images": []}], [{}]])

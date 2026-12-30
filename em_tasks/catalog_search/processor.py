@@ -18,6 +18,11 @@ UNKNOWN = "unknown"
 PAGE_SIZE = 20
 # SP-API returns at most 1,000 results for a keyword search.
 MAX_PAGES = 50
+# No page is asked for this long after a search started. Throttling can hold
+# every page up for more than a minute: without a limit one search keeps the
+# catalog fetches waiting and outlives its lease. The dispatcher's expiry
+# (SEARCH_RUN_SECONDS in amz-offers-task-sender) leaves room for it.
+MAX_SECONDS = 600
 MAX_ERROR_LENGTH = 500
 
 
@@ -44,6 +49,7 @@ class CatalogSearchProcessor:
     retry_errors: tuple[type[BaseException], ...] = (),
     auth_errors: tuple[type[BaseException], ...] = (),
     sleep: Callable[[float], Any] = time.sleep,
+    clock: Callable[[], float] = time.monotonic,
   ):
     """``search(keywords, marketplace=, search_type=, **params)`` is
     ``Spapi.search_catalog_items``, which retries throttling itself;
@@ -57,6 +63,7 @@ class CatalogSearchProcessor:
     self.retry_errors = tuple(retry_errors)
     self.auth_errors = tuple(auth_errors)
     self.sleep = sleep
+    self.clock = clock
 
   def process(self, marketplace: str, rows: Sequence[Mapping[str, Any]]) -> SearchStats:
     marketplace = marketplace.upper()
@@ -64,14 +71,14 @@ class CatalogSearchProcessor:
     for index, row in enumerate(rows):
       if str(row.get("marketplace") or marketplace).upper() != marketplace:
         stats.released += 1
-        self._submit(self._released(row["id"], f"routed to the wrong queue ({marketplace})"))
+        self._submit(stats, self._released(row["id"], f"routed to the wrong queue ({marketplace})"))
         continue
       try:
         result = self._run(marketplace, row)
       except self.auth_errors as error:
         # This search and the ones not started go back to the queue.
         for left in rows[index:]:
-          self._submit(self._released(left["id"], str(error)))
+          self._submit(stats, self._released(left["id"], str(error)))
         raise ProviderAuthError(f"SP-API forbidden: {error}") from error
       except self.retry_errors as error:
         stats.released += 1
@@ -83,7 +90,7 @@ class CatalogSearchProcessor:
       else:
         stats.found += 1
         stats.asins += len(result["asins"])
-      self._submit(result)
+      self._submit(stats, result)
     return stats
 
   def _run(self, marketplace: str, row: Mapping[str, Any]) -> dict[str, Any]:
@@ -94,12 +101,20 @@ class CatalogSearchProcessor:
     asins: dict[str, None] = {}
     total = None
     token = None
+    started = self.clock()
     for page in range(pages):
       if page:
+        if self.clock() - started >= MAX_SECONDS:
+          raise TimeoutError(f"stopped after {page} of {pages} pages in {MAX_SECONDS} seconds")
         self.sleep(self.pause_seconds)
       extra = params | ({"pageToken": token} if token else {})
       response = self.search([str(row["keywords"])], marketplace=marketplace, search_type="keywords", **extra)
       payload = getattr(response, "payload", None) or {}
+      if "items" not in payload and "numberOfResults" not in payload:
+        # Not an empty search, which has both. The patched SP-API client
+        # returns None for a 400 (such as an unknown category), and an empty
+        # payload for an error page without a JSON body.
+        raise RuntimeError(f"SP-API refused page {page + 1} or answered without results")
       if total is None:
         total = payload.get("numberOfResults")
       products = self.parse(response) if payload.get("items") else {}
@@ -135,8 +150,12 @@ class CatalogSearchProcessor:
   def _released(self, row_id: Any, error: str) -> dict[str, Any]:
     return self._unknown(row_id, error) | {"release": True}
 
-  def _submit(self, result: dict[str, Any]) -> None:
+  def _submit(self, stats: SearchStats, result: dict[str, Any]) -> None:
     try:
-      self.client.submit_catalog_search_results([result])
-    except Exception:  # the lease runs out and the search comes back
+      response = self.client.submit_catalog_search_results([result]) or {}
+    except Exception as error:  # the lease runs out and the search comes back
       logger.exception("[CatalogSearch] submit failed for search %s", result["id"])
+      stats.errors.append(f"submit: {error}")
+      return
+    if response.get("ignored"):
+      logger.warning("[CatalogSearch] em-products ignored the result of search %s", result["id"])

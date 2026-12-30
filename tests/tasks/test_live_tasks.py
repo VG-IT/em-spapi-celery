@@ -6,14 +6,18 @@ faked; no broker."""
 
 from __future__ import annotations
 
+import json
+import re
 from unittest import mock
 
 import pytest
+import requests
 
 from em_celery.tasks import live_tasks
-from em_celery.tasks.live_tasks import live_offer_check_spapi, spapi_catalog_fill
+from em_celery.tasks.live_tasks import live_offer_check_spapi, spapi_catalog_fill, spapi_catalog_search
 from em_celery.worker import app
 from em_tasks.live_offers.models import ProviderAuthError
+from em_tasks.spapi import Spapi
 
 CFG = {
   'em_products': {'base_url': 'https://em-products.test', 'token': 't'},
@@ -190,3 +194,51 @@ def test_catalog_fill_releases_rows_after_max_retries():
   (result,) = client.submit_catalog_fetch_results.call_args[0][0]
   assert (result['id'], result['outcome'], result['release']) == (21, 'unknown', True)
 
+
+def http_answer(status, body):
+  answer = requests.Response()
+  answer.status_code = status
+  answer._content = body if isinstance(body, bytes) else json.dumps(body).encode()
+  return answer
+
+
+def run_search(answers, **row):
+  """Real processor, Spapi client and parser; only HTTP and em-products faked."""
+  self = task_self(hostname='catalog-worker@mi01eu')
+  self.cfg = dict(CFG, catalog_search={'pause_seconds': '0'})
+  self.spapi = Spapi({'refresh_token': 'r', 'lwa_app_id': 'i', 'lwa_client_secret': 's'})
+  self.product_service = ProductService()
+  client = mock.MagicMock()
+  client.submit_catalog_search_results.return_value = {'updated': 1, 'ignored': []}
+  rows = [{'id': 41, 'marketplace': 'DE', 'keywords': 'tee kanne', 'category_id': None, 'pages': 2, **row}]
+  with mock.patch('em_tasks.live_offers.build_client', return_value=client), \
+       mock.patch('sp_api.base.client.Client.auth', new_callable=mock.PropertyMock), \
+       mock.patch('sp_api.base.client.request', side_effect=answers) as request:
+    run(spapi_catalog_search, self, 'DE', rows)
+  (result,) = client.submit_catalog_search_results.call_args[0][0]
+  return result, self.product_service.saved, [call.kwargs['params'] for call in request.call_args_list]
+
+
+def test_catalog_search_reads_the_pages_and_saves_like_the_bulk_task():
+  item = {'asin': 'B000000001', 'attributes': {'item_name': [{'value': 'Kanne'}]}, 'salesRanks': [],
+          'images': [{'marketplaceId': 'm', 'images': [{'link': 'https://images.test/1.jpg'}]}]}
+  result, saved, params = run_search([
+    http_answer(200, {'numberOfResults': 21, 'pagination': {'nextToken': 't2'}, 'items': [item]}),
+    http_answer(200, {'numberOfResults': 21, 'items': [dict(item, asin='B000000002')]}),
+  ])
+  assert result == {'id': 41, 'outcome': 'found', 'asins': ['B000000001', 'B000000002'], 'total_results': 21}
+  assert [(p['keywords'], p['pageSize'], p.get('pageToken')) for p in params] == [
+    ('tee kanne', 20, None), ('tee kanne', 20, 't2')]
+  first, second = saved['amz_products_api_de_v2']
+  assert (first['_id'], first['title'], first['images']) == ('B000000001', 'Kanne', ['https://images.test/1.jpg'])
+  assert re.fullmatch(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d', first['time'])
+
+
+@pytest.mark.parametrize('answer', [
+  (400, {'errors': [{'code': 'InvalidInput', 'message': 'Invalid classificationIds'}]}),
+  (502, b'<html>'),
+])
+def test_catalog_search_refused_by_sp_api_is_not_an_empty_result(answer):
+  result, saved, _ = run_search([http_answer(*answer)], category_id='77')
+  assert (result['outcome'], result.get('release')) == ('unknown', None)
+  assert saved == {}
