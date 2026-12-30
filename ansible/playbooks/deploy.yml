@@ -53,6 +53,12 @@
       register: pull
       changed_when: "'Already up to date' not in pull.stdout"
 
+    - name: Record new revision
+      ansible.builtin.command:
+        cmd: "sudo -n -u {{ app_user }} git -C {{ app_root }} rev-parse --short HEAD"
+      register: new_head
+      changed_when: false
+
     - name: Sync Python dependencies
       ansible.builtin.shell: >-
         sudo -n -u {{ app_user }} bash -lc
@@ -97,4 +103,4 @@
 
     - name: Show updated revision
       ansible.builtin.debug:
-        msg: "{{ inventory_hostname }}: {{ old_head.stdout }} -> {{ pull.stdout_lines[-1] }}"
+        msg: "{{ inventory_hostname }}: {{ old_head.stdout }} -> {{ new_head.stdout }}"
