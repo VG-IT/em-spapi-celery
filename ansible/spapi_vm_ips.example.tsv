@@ -1,0 +1,23 @@
+region	ip	hostname	catalog_marketplaces	offer_marketplaces	catalog_queues	offer_queues	note
+NA	<vm-ip>	c1003	US,MX	US,MX	SpapiCatalogItemsUpdate_US,SpapiCatalogItemsUpdate_MX	SpapiItemOffersUpdate_US,SpapiItemOffersUpdate_MX	
+NA	<vm-ip>	c630us	US,CA,MX,BR	US,CA,MX,BR	SpapiCatalogItemsUpdate_US,SpapiCatalogItemsUpdate_CA,SpapiCatalogItemsUpdate_MX,SpapiCatalogItemsUpdate_BR	SpapiItemOffersUpdate_US,SpapiItemOffersUpdate_CA,SpapiItemOffersUpdate_MX,SpapiItemOffersUpdate_BR	
+NA	<vm-ip>	c810us	US	US	SpapiCatalogItemsUpdate_US	SpapiItemOffersUpdate_US	
+NA	<vm-ip>	c845us	US,CA,MX,BR	US,CA,MX,BR	SpapiCatalogItemsUpdate_US,SpapiCatalogItemsUpdate_CA,SpapiCatalogItemsUpdate_MX,SpapiCatalogItemsUpdate_BR	SpapiItemOffersUpdate_US,SpapiItemOffersUpdate_CA,SpapiItemOffersUpdate_MX,SpapiItemOffersUpdate_BR	
+EU	<vm-ip>	ga01eu	UK,DE,FR,NL	UK,DE,FR,NL	SpapiCatalogItemsUpdate_UK,SpapiCatalogItemsUpdate_DE,SpapiCatalogItemsUpdate_FR,SpapiCatalogItemsUpdate_NL	SpapiItemOffersUpdate_UK,SpapiItemOffersUpdate_DE,SpapiItemOffersUpdate_FR,SpapiItemOffersUpdate_NL	
+FE	<vm-ip>	ga03-jp	JP	JP	SpapiCatalogItemsUpdate_JP	SpapiItemOffersUpdate_JP	
+NA	<vm-ip>	ga03-na	US,CA,MX	US,CA,MX	SpapiCatalogItemsUpdate_US,SpapiCatalogItemsUpdate_CA,SpapiCatalogItemsUpdate_MX	SpapiItemOffersUpdate_US,SpapiItemOffersUpdate_CA,SpapiItemOffersUpdate_MX	
+EU	<vm-ip>	in-api	IN	IN	SpapiCatalogItemsUpdate_IN	SpapiItemOffersUpdate_IN	
+EU	<vm-ip>	mi01eu	BE,PL,IT,UK,DE,NL,FR	BE,PL,IT,UK,DE,NL,FR	SpapiCatalogItemsUpdate_BE,SpapiCatalogItemsUpdate_PL,SpapiCatalogItemsUpdate_IT,SpapiCatalogItemsUpdate_UK,SpapiCatalogItemsUpdate_DE,SpapiCatalogItemsUpdate_NL,SpapiCatalogItemsUpdate_FR	SpapiItemOffersUpdate_BE,SpapiItemOffersUpdate_PL,SpapiItemOffersUpdate_IT,SpapiItemOffersUpdate_UK,SpapiItemOffersUpdate_DE,SpapiItemOffersUpdate_NL,SpapiItemOffersUpdate_FR	
+NA	<vm-ip>	pl087	US,MX,BR	US,MX,BR	SpapiCatalogItemsUpdate_US,SpapiCatalogItemsUpdate_MX,SpapiCatalogItemsUpdate_BR	SpapiItemOffersUpdate_US,SpapiItemOffersUpdate_MX,SpapiItemOffersUpdate_BR,SpapiSingleItemOfferUpdate_US	
+EU	<vm-ip>	pl087eu	DE,UK	DE,UK	SpapiCatalogItemsUpdate_DE,SpapiCatalogItemsUpdate_UK	SpapiItemOffersUpdate_DE,SpapiItemOffersUpdate_UK	
+NA	<vm-ip>	pl089-us	US,CA	US,CA	SpapiCatalogItemsUpdate_US,SpapiCatalogItemsUpdate_CA	SpapiItemOffersUpdate_US,SpapiItemOffersUpdate_CA,SpapiSingleItemOfferUpdate_US,SpapiSingleItemOfferUpdate_CA	
+EU	<vm-ip>	pl099uk	DE,UK,IT	DE,UK,IT	SpapiCatalogItemsUpdate_DE,SpapiCatalogItemsUpdate_UK,SpapiCatalogItemsUpdate_IT	SpapiItemOffersUpdate_DE,SpapiItemOffersUpdate_UK,SpapiItemOffersUpdate_IT	
+NA	<vm-ip>	pl099usmx	US,CA,MX	US,CA,MX	SpapiCatalogItemsUpdate_US,SpapiCatalogItemsUpdate_CA,SpapiCatalogItemsUpdate_MX	SpapiItemOffersUpdate_US,SpapiItemOffersUpdate_CA,SpapiItemOffersUpdate_MX	
+FE	<vm-ip>	pl103	SG	SG	SpapiCatalogItemsUpdate_SG	SpapiItemOffersUpdate_SG	
+EU	<vm-ip>	pl119eu	DE,UK	DE,UK	SpapiCatalogItemsUpdate_DE,SpapiCatalogItemsUpdate_UK	SpapiItemOffersUpdate_DE,SpapiItemOffersUpdate_UK,SpapiSingleItemOfferUpdate_DE,SpapiSingleItemOfferUpdate_UK	
+EU	<vm-ip>	pl125	FR,UK,DE,IT,ES	FR,UK,DE,IT,ES	SpapiCatalogItemsUpdate_FR,SpapiCatalogItemsUpdate_UK,SpapiCatalogItemsUpdate_DE,SpapiCatalogItemsUpdate_IT,SpapiCatalogItemsUpdate_ES	SpapiItemOffersUpdate_FR,SpapiItemOffersUpdate_UK,SpapiItemOffersUpdate_DE,SpapiItemOffersUpdate_IT,SpapiItemOffersUpdate_ES	
+FE	<vm-ip>	pl125-au	AU	AU	SpapiCatalogItemsUpdate_AU	SpapiItemOffersUpdate_AU	
+EU	<vm-ip>	sae	AE	AE	SpapiCatalogItemsUpdate_AE	SpapiItemOffersUpdate_AE	
+EU	<vm-ip>	t003-eu	DE,UK,FR,ES	DE,UK,FR,ES	SpapiCatalogItemsUpdate_DE,SpapiCatalogItemsUpdate_UK,SpapiCatalogItemsUpdate_FR,SpapiCatalogItemsUpdate_ES	SpapiItemOffersUpdate_DE,SpapiItemOffersUpdate_UK,SpapiItemOffersUpdate_FR,SpapiItemOffersUpdate_ES,SpapiSingleItemOfferUpdate_DE,SpapiSingleItemOfferUpdate_UK,SpapiSingleItemOfferUpdate_FR,SpapiSingleItemOfferUpdate_ES	
+EU	<vm-ip>	tr	TR	TR	SpapiCatalogItemsUpdate_TR	SpapiItemOffersUpdate_TR	
+EU	<vm-ip>	beijing-eu	FR,NL,PL,BE	FR,NL,PL,BE	SpapiCatalogItemsUpdate_FR,SpapiCatalogItemsUpdate_NL,SpapiCatalogItemsUpdate_PL,SpapiCatalogItemsUpdate_BE	SpapiItemOffersUpdate_FR,SpapiItemOffersUpdate_NL,SpapiItemOffersUpdate_PL,SpapiItemOffersUpdate_BE	

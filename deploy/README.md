@@ -123,7 +123,7 @@ journalctl -u em-spapi-celery-offer-worker -f
 
 **EnvironmentFile**：`/etc/conf.d/em_celery`（`BROKER_URL`、队列、并发等）
 
-## 升级
+## 单机手动升级
 
 ```bash
 cd /home/Admin/em-spapi-celery
@@ -131,6 +131,44 @@ sudo -u Admin git pull
 sudo -u Admin uv sync --no-dev
 sudo systemctl restart em-spapi-celery-catalog-worker em-spapi-celery-offer-worker
 ```
+
+## 批量升级（Ansible）
+
+在操作者自己的机器上、仓库根目录执行。playbook 只部署 `origin/main`，代码要先合并并 push。
+
+**前提**
+
+- 能访问内部 Google Drive 运维文件夹
+- 本机公钥已加入各 VM 的 `Admin` 用户，私钥默认为 `~/.ssh/google_compute_engine`（可用 `--private-key` 覆盖）
+- VM 上的 `Admin` 有免密 sudo
+
+**步骤**
+
+```bash
+# 1. 从 Drive 下载 spapi_vm_ips.tsv，放到 ansible/spapi_vm_ips.tsv（已被 git 忽略，勿提交）
+
+# 2. 安装 Ansible，生成 inventory
+uv tool install 'ansible-core>=2.17,<2.20'
+python3 ansible/bin/build_inventory.py
+
+# 3. 检查 SSH 和 sudo
+export ANSIBLE_CONFIG=ansible/ansible.cfg
+ansible -i ansible/inventory/hosts.ini spapi --limit c810us -b -m ping
+
+# 4. 先更新一台，确认日志正常
+ansible-playbook -i ansible/inventory/hosts.ini ansible/playbooks/deploy.yml --limit c810us
+
+# 5. 再按区域扩大：na / eu / fe
+ansible-playbook -i ansible/inventory/hosts.ini ansible/playbooks/deploy.yml --limit na
+```
+
+**注意**
+
+- 不加 `--limit` 会更新全部主机，每批 5 台（`-e deploy_serial=1` 可改为逐台）。
+- 会重启 catalog 和 offer 两个 worker，并把两个 unit 都设为 enabled，包括原本 disabled 或已停止的。
+- VM 不在 `main` 分支或工作区有改动时会中止。
+- 没有自动回滚；不更新 `config.ini`、`/etc/conf.d/em_celery` 和 systemd unit 文件。
+- 新增 VM 时，除了更新 TSV，还要在 `ansible/bin/build_inventory.py` 的 `REGION` 中加上主机名。
 
 ## 安全提示
 

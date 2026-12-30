@@ -1,0 +1,100 @@
+---
+- name: Update existing em-spapi-celery VPS
+  hosts: spapi
+  gather_facts: false
+  serial: "{{ deploy_serial | default(5) }}"
+  max_fail_percentage: 0
+  any_errors_fatal: true
+  become: true
+  vars:
+    app_user: Admin
+    app_root: /home/Admin/em-spapi-celery
+    uv_bin: /home/Admin/.local/bin/uv
+    worker_services:
+      - em-spapi-celery-catalog-worker
+      - em-spapi-celery-offer-worker
+  tasks:
+    - name: Check current branch
+      ansible.builtin.command:
+        cmd: "sudo -n -u {{ app_user }} git -C {{ app_root }} symbolic-ref --short HEAD"
+      register: current_branch
+      changed_when: false
+
+    - name: Require main branch
+      ansible.builtin.assert:
+        that: current_branch.stdout == 'main'
+        fail_msg: "{{ inventory_hostname }} is on branch {{ current_branch.stdout }}, expected main"
+
+    - name: Check working tree clean
+      ansible.builtin.command:
+        cmd: "sudo -n -u {{ app_user }} git -C {{ app_root }} status --porcelain"
+      register: dirty
+      changed_when: false
+
+    - name: Require clean working tree
+      ansible.builtin.assert:
+        that: dirty.stdout == ''
+        fail_msg: "{{ inventory_hostname }} has uncommitted changes; refusing to pull"
+
+    - name: Record old revision
+      ansible.builtin.command:
+        cmd: "sudo -n -u {{ app_user }} git -C {{ app_root }} rev-parse --short HEAD"
+      register: old_head
+      changed_when: false
+
+    - name: Fetch origin
+      ansible.builtin.command:
+        cmd: "sudo -n -u {{ app_user }} git -C {{ app_root }} fetch origin"
+      changed_when: false
+
+    - name: Pull latest main fast-forward only
+      ansible.builtin.command:
+        cmd: "sudo -n -u {{ app_user }} git -C {{ app_root }} pull --ff-only origin main"
+      register: pull
+      changed_when: "'Already up to date' not in pull.stdout"
+
+    - name: Sync Python dependencies
+      ansible.builtin.shell: >-
+        sudo -n -u {{ app_user }} bash -lc
+        'cd {{ app_root }} && {{ uv_bin }} sync --no-dev --locked'
+      args:
+        executable: /bin/bash
+      changed_when: true
+
+    - name: Smoke test import
+      ansible.builtin.shell: >-
+        sudo -n -u {{ app_user }} bash -lc
+        'cd {{ app_root }} && .venv/bin/python -c "import em_celery.worker"'
+      args:
+        executable: /bin/bash
+      changed_when: false
+
+    - name: Smoke test entrypoint
+      ansible.builtin.command:
+        cmd: "sudo -n -u {{ app_user }} test -x {{ app_root }}/.venv/bin/spapi_fetch_item_offers"
+      changed_when: false
+
+    - name: Restart catalog and offer workers
+      ansible.builtin.systemd:
+        name: "{{ item }}"
+        state: restarted
+        enabled: true
+      loop: "{{ worker_services }}"
+
+    - name: Wait for both workers to become active
+      ansible.builtin.shell: |
+        set -e
+        for u in {{ worker_services | join(' ') }}; do
+          systemctl is-active "$u" >/dev/null
+        done
+      args:
+        executable: /bin/bash
+      register: active_check
+      until: active_check.rc == 0
+      retries: 8
+      delay: 5
+      changed_when: false
+
+    - name: Show updated revision
+      ansible.builtin.debug:
+        msg: "{{ inventory_hostname }}: {{ old_head.stdout }} -> {{ pull.stdout_lines[-1] }}"

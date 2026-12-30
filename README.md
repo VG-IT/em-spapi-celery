@@ -87,6 +87,22 @@ telegram_test_send
 telegram_test_send -m "[TelegramTest] manual check"
 ```
 
+Testing
+-------
+
+```bash
+uv run pytest tests/tasks tests/scheduling -q
+```
+
+请跑上面这个子集。直接跑 `pytest` 会在收集阶段中断：`tests/integration/`、`tests/tools/test_offer_services.py`、`tests/tools/test_offer_services_v2.py` 有已知的导入错误，与你的改动无关。
+
+本地 Redis / worker 测试见 [本地测试指南](local_dev/LOCAL_TESTING.md)。不要连生产 broker、ES 做测试。
+
+Deployment
+----------
+
+代码合并到 `main` 后，用 Ansible 更新已有 VPS，步骤见 [deploy/README.md 的「批量升级」](deploy/README.md#批量升级ansible)。真实 IP list 不在 git 中，需从内部 Google Drive 运维文件夹下载。
+
 Documentation
 -------------
 

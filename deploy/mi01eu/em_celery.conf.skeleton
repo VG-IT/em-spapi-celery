@@ -1,4 +1,4 @@
-# em-spapi-celery worker env — mi01eu (34.57.231.45)
+# em-spapi-celery worker env — mi01eu (<vm-ip>)
 # systemd: em-spapi-celery-catalog-worker / em-spapi-celery-offer-worker
 #          Live offer checks: offer worker, SpapiSingleItemOfferUpdate_* priority 0
 #          Catalog fill: catalog worker, SpapiCatalogItemsUpdate_* priority 0

@@ -1,4 +1,4 @@
-# em-spapi-celery — Admin@mi01eu (34.57.231.45)
+# em-spapi-celery — Admin@mi01eu (<vm-ip>)
 # 填写真实值后: sudo systemctl restart em-spapi-celery-catalog-worker em-spapi-celery-offer-worker
 #
 # Broker: /etc/conf.d/em_celery 中的 BROKER_URL（与 legacy em-celery 同一 Redis）

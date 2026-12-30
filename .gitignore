@@ -47,5 +47,14 @@ ENV/
 *.yml
 !local_dev/docker-compose.yml
 
+# Ansible YAML must be re-included after the global *.yml ignore
+!ansible/**/*.yml
+# Credentials and per-host secrets stay out of git
+ansible/secrets/
+
 data/
 tmp/
+
+# Real VM inventories contain server IPs; keep them local only
+ansible/spapi_vm_ips.tsv
+ansible/inventory/hosts.ini

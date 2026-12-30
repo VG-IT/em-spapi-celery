@@ -2,7 +2,7 @@
 
 | 项 | 值 |
 |----|-----|
-| VPS | `34.57.231.45` |
+| VPS | `<vm-ip>` |
 | GCE 实例 | `mi01eu`（`us-central1-a`） |
 | 运行用户 | `Admin` |
 | 代码目录 | `/home/Admin/em-spapi-celery` |
@@ -125,7 +125,7 @@ sudo systemctl restart em-spapi-celery-catalog-worker em-spapi-celery-offer-work
 gcloud compute ssh mi01eu --zone=us-central1-a
 
 # 直接 SSH Admin（需本机公钥已加入 /home/Admin/.ssh/authorized_keys）
-ssh Admin@34.57.231.45
+ssh Admin@<vm-ip>
 ```
 
 ## 注意事项

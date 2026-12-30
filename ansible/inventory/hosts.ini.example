@@ -1,0 +1,18 @@
+# Copy to hosts.ini or generate it from the local spapi_vm_ips.tsv:
+#   python3 ansible/bin/build_inventory.py \
+#     --tsv ansible/spapi_vm_ips.tsv \
+#     --output ansible/inventory/hosts.ini
+# hosts.ini is git-ignored because it contains real VM IPs.
+[na]
+c1003 ansible_host=<vm-ip>
+
+[eu]
+beijing-eu ansible_host=<vm-ip>
+
+[fe]
+ga03-jp ansible_host=<vm-ip>
+
+[spapi:children]
+na
+eu
+fe
