@@ -1,5 +1,6 @@
 """Checks the live offer rows one Celery task was given and posts each result
-to em-products as soon as that product was fetched.
+to em-products as soon as that product was fetched; those of bulk checks
+together, 20 products being one request.
 
 The dispatcher (amz-offers-task-sender ``amz_live_dispatch``) claims checks from
 em-products and puts each SP-API row of one marketplace as its own message on
@@ -147,8 +148,15 @@ class LiveOfferCheckProcessor:
         self._release_unsent(group, sent, "skipped: provider stopped this task", stats)
         continue
       try:
-        for result in provider.check(marketplace, group, on_result=report):
-          report(result)  # a result the provider returned without reporting
+        # Results the provider returned without reporting them: one post.
+        rest = {
+          result.id: result
+          for result in provider.check(marketplace, group, on_result=report)
+          if result.id in ids and result.id not in sent
+        }
+        if rest:
+          sent.update(rest)
+          self._submit(list(rest.values()), stats)
         self._release_unsent(group, sent, "provider returned no result", stats)
       except ProviderAuthError as error:
         auth_errors.append(error)

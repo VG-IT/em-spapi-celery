@@ -1,4 +1,6 @@
-"""Amazon SP-API provider: getItemOffers, one ASIN per request.
+"""Amazon SP-API provider: getItemOffers, one ASIN per request, and
+``SpapiBatchOfferProvider`` for the bulk checks (getItemOffersBatch, 20 ASINs
+per request).
 
 Live checks never use getItemOffersBatch. getItemOffers allows 0.5 requests
 per second with a burst of 1: requests wait for ``GET_ITEM_OFFERS_PACER``, one
@@ -31,6 +33,8 @@ from em_tasks.live_offers.models import (
 from em_tasks.live_offers.providers.base import OfferProvider, ResultCallback
 
 MIN_INTERVAL = 2.0  # getItemOffers: 0.5 requests per second, burst 1
+BATCH_MIN_INTERVAL = 10.0  # getItemOffersBatch: 0.1 requests per second, burst 1
+BATCH_SIZE = 20  # ASINs per getItemOffersBatch request
 ASIN_RE = re.compile(r"^[A-Z0-9]{10}$")
 
 # Same ids as em_tasks.spapi.marketplaceIdList; repeated so this module does
@@ -88,6 +92,9 @@ class RequestPacer:
 
 # Shared by every getItemOffers caller of the process.
 GET_ITEM_OFFERS_PACER = RequestPacer()
+# Shared by every getItemOffersBatch caller of the process: the bulk refreshes
+# and the bulk checks.
+GET_ITEM_OFFERS_BATCH_PACER = RequestPacer(BATCH_MIN_INTERVAL)
 
 
 def _status_code(error: Exception) -> int | None:
@@ -373,3 +380,106 @@ class SpapiOfferProvider(OfferProvider):
         "summary_lowest",
       )
     return None, None, None, None
+
+
+class SpapiBatchOfferProvider(SpapiOfferProvider):
+  """Bulk checks (em-ops building its product selection pool): nobody waits
+  for them, there are thousands. getItemOffersBatch, up to 20 ASINs per
+  request, each read like a getItemOffers answer. The results of a request are
+  returned together, after their offers were saved to the index."""
+
+  def __init__(self, products_api_factory: Callable[[str], Any], **options: Any):
+    options.setdefault("pacer", GET_ITEM_OFFERS_BATCH_PACER)
+    super().__init__(products_api_factory, **options)
+
+  def check(
+    self,
+    marketplace: str,
+    checks: Sequence[OfferCheck],
+    on_result: ResultCallback = None,
+  ) -> list[OfferCheckResult]:
+    marketplace = marketplace.upper()
+    if marketplace not in MARKETPLACE_IDS:
+      return [OfferCheckResult.unknown(c.id, f"unsupported marketplace {marketplace}") for c in checks]
+
+    results: list[OfferCheckResult] = []
+    by_asin: dict[str, list[int]] = {}
+    for check in checks:
+      asin = check.source_product_id.upper()
+      if ASIN_RE.match(asin):
+        by_asin.setdefault(asin, []).append(check.id)
+      else:
+        results.append(OfferCheckResult.unknown(check.id, f"malformed ASIN {check.source_product_id!r}"))
+
+    asins = list(by_asin)
+    for start in range(0, len(asins), BATCH_SIZE):
+      chunk = asins[start : start + BATCH_SIZE]
+      try:
+        answers = self._fetch(marketplace, chunk)
+      except ProviderThrottled as error:
+        # Stop calling for this task; the rest goes back to pending.
+        rest = [i for asin in asins[start:] for i in by_asin[asin]]
+        return results + [OfferCheckResult.released(i, str(error)) for i in rest]
+      except ProviderAuthError:
+        raise
+      except Exception as error:
+        # A request SP-API refuses is refused the next time too: that counts as
+        # an attempt. After a network or server error it is queued again.
+        refused = 400 <= (_status_code(error) or 0) < 500
+        result = OfferCheckResult.unknown if refused else OfferCheckResult.released
+        message = f"{type(error).__name__}: {_message(error)}"
+        results += [result(i, message) for asin in chunk for i in by_asin[asin]]
+        continue
+      rows: dict[str, Any] = {}
+      for asin in chunk:
+        for check_id in by_asin[asin]:
+          result, row = self._read(marketplace, asin, check_id, answers.get(asin))
+          results.append(result)
+          if row is not None:
+            rows[asin] = row
+      if rows:
+        self.recorder.save_all(marketplace, rows)
+    return results
+
+  def _read(
+    self, marketplace: str, asin: str, check_id: int, item: Mapping[str, Any] | None
+  ) -> tuple[OfferCheckResult, dict[str, Any] | None]:
+    if item is None:
+      return OfferCheckResult.released(check_id, "not in the getItemOffersBatch response"), None
+    result = self.parse_item(check_id, item)
+    body = item.get("body") or {}
+    payload = body.get("payload") if result.availability != ENDED else None
+    return result, self._read_offers(marketplace, asin, result, payload=payload, errors=body.get("errors"))
+
+  def _fetch(self, marketplace: str, asins: Sequence[str]) -> dict[str, Mapping[str, Any]]:
+    """The answer to each ASIN; the request is tried twice when throttled."""
+    api = self.products_api_factory(marketplace)
+    requests = [
+      {
+        "uri": f"/products/pricing/v0/items/{asin}/offers",
+        "method": "GET",
+        "MarketplaceId": MARKETPLACE_IDS[marketplace],
+        "ItemCondition": self.condition,
+      }
+      for asin in asins
+    ]
+    for attempt in (1, 2):
+      self.pacer.wait()
+      self.requests_made += 1
+      try:
+        response = api.get_item_offers_batch(requests)
+        break
+      except Exception as error:  # sp_api exceptions carry .code
+        code = _status_code(error)
+        if code == 403 or (code is None and type(error).__name__ == "AuthorizationError"):
+          raise ProviderAuthError(f"SP-API forbidden: {_message(error)}") from error
+        if code != 429:
+          raise
+        if attempt == 2:
+          raise ProviderThrottled(f"SP-API throttled: {_message(error)}") from error
+    payload = getattr(response, "payload", response) or {}
+    return {
+      str(item["request"]["Asin"]).upper(): item
+      for item in payload.get("responses") or []
+      if (item.get("request") or {}).get("Asin")
+    }
