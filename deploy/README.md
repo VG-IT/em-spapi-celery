@@ -138,8 +138,8 @@ sudo systemctl restart em-spapi-celery-catalog-worker em-spapi-celery-offer-work
 
 **前提**
 
-- 能访问内部 Google Drive 运维文件夹
-- 本机公钥已加入各 VM 的 `Admin` 用户，私钥默认为 `~/.ssh/google_compute_engine`（可用 `--private-key` 覆盖）
+- 能访问内部 Google Drive 运维文件夹，下载其中的 `spapi_vm_ips.tsv`
+- 本机默认 SSH 私钥（例如 `~/.ssh/id_ed25519`）对应的公钥已加入各 VM 的 `Admin` 用户；如使用非默认 key，请在 `ansible/ansible.cfg` 设置 `private_key_file`，或通过 `-e ansible_ssh_private_key_file=/path/to/key` 覆盖
 - VM 上的 `Admin` 有免密 sudo
 
 **步骤**
