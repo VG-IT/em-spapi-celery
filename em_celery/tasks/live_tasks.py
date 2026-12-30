@@ -28,8 +28,9 @@ Bulk checks (em-ops building its product selection pool: thousands, and nobody
 waits for them) come on the same queue at priority 1, after every live check
 and ahead of all refreshes: the workers that read this queue are those that
 can answer em-products. Up to 20 per message, checked with one
-getItemOffersBatch request. All getItemOffersBatch requests of the process,
-these and the bulk refreshes, wait on one pacer (ten seconds apart).
+getItemOffersBatch request. Bulk checks and bulk refreshes share one rate limit
+(em_celery/worker.py), and all getItemOffersBatch requests of the process wait
+on one pacer (ten seconds apart).
 
 Catalog fill likewise shares the bulk catalog queue at
 priority 0 (up to 20 ASINs per message): the catalog worker takes it ahead of
@@ -139,10 +140,12 @@ def live_offer_check_spapi(self, marketplace, rows):
   return stats
 
 
-# Up to 20 checks (one getItemOffersBatch request) per message: the rate of
-# spapi_update_item_offers. GET_ITEM_OFFERS_BATCH_PACER keeps the two tasks
-# together at 0.1 requests per second.
-@app.task(base=BaseTask, bind=True, name=BULK_OFFER_CHECK_TASK, acks_late=False, ignore_result=True,
+# Up to 20 checks (one getItemOffersBatch request) per message, on the rate
+# limit of spapi_update_item_offers (em_celery/worker.py shares its bucket).
+# Acknowledged late, like that task: the next message is then chosen when this
+# one is done, so a live check that came meanwhile goes first. Results of a
+# message that ran twice are ignored by em-products.
+@app.task(base=BaseTask, bind=True, name=BULK_OFFER_CHECK_TASK, acks_late=True, ignore_result=True,
           rate_limit='6/m')
 def bulk_offer_check_spapi(self, marketplace, rows):
   stats = _job(self, 'bulk_offers', _build_bulk_offer_processor, 'BulkOfferCheck').run(

@@ -64,8 +64,8 @@ em-ops 在 em-products 里排队要检查的报价和要补抓的商品目录。
 
 - 实时报价检查没有单独的队列和 worker：派单把每个检查作为一条优先级 0（最高）的消息投到单 ASIN 报价队列，offer worker 先取它们，再取 `:1`–`:9` 的单 ASIN 刷新（本项目的发送器默认 9）。`CELERY_OFFER_QUEUES` 必须包含派单会发来的每个市场的 `SpapiSingleItemOfferUpdate_<MP>`。
 - getItemOffers 配额 0.5 次/秒、burst 1：进程内所有 getItemOffers 请求（实时检查和单 ASIN 刷新）共用一个节流器，间隔至少 2 秒。offer worker 并发保持 1。
-- 批量检查在所有实时检查之后、所有刷新之前。它们走单 ASIN 队列而不是 `SpapiItemOffersUpdate_<MP>`：消费单 ASIN 队列的机器都配好了 `[em_products]`，能回写结果；定时报价刷新的发送器也会清空 `SpapiItemOffersUpdate_<MP>`。getItemOffersBatch 配额 0.1 次/秒、burst 1：进程内批量检查和 bulk 刷新共用一个节流器，间隔至少 10 秒，所以有批量检查时 bulk 刷新会相应变慢。
-- **先升级所有消费 `SpapiSingleItemOfferUpdate_<MP>` 的机器，再升级派单机**：旧版本的 worker 不认识 `bulk_offer_check_spapi`，消息会被丢弃，检查要等 30 分钟租约到期才重新排队。
+- 批量检查在所有实时检查之后、所有刷新之前。它们走单 ASIN 队列而不是 `SpapiItemOffersUpdate_<MP>`：消费单 ASIN 队列的机器都配好了 `[em_products]`，能回写结果；定时报价刷新的发送器也会清空 `SpapiItemOffersUpdate_<MP>`。getItemOffersBatch 配额 0.1 次/秒、burst 1：进程内批量检查和 bulk 刷新共用一个 `rate_limit` 令牌桶和一个节流器，间隔至少 10 秒，所以有批量检查时 bulk 刷新会相应变慢。
+- 上线顺序：em-products（含迁移）→ 所有消费 `SpapiSingleItemOfferUpdate_<MP>` 的机器 → 派单机 → em-ops。旧版本的 worker 不认识 `bulk_offer_check_spapi`，消息会被丢弃，检查要等 30 分钟租约到期才重新排队；旧版本的 em-products 不区分批量和实时，派单机会把实时检查当成批量的派出去。
 - 目录补抓也没有单独的队列和 worker：派单以优先级 0 投到 bulk catalog 队列，catalog worker 先取它们，再取 `:9` 的 bulk 刷新。`CELERY_CATALOG_QUEUES` 必须包含派单会发来的每个市场的 `SpapiCatalogItemsUpdate_<MP>`。
 - `config.ini` 需要 `[em_products] base_url / token`；`[catalog_fill] max_retries`（默认 3）是限流重试次数，超过后把这批行释放回 em-products。
 - 先确认 offer worker 已在消费这些市场的 `SpapiSingleItemOfferUpdate_<MP>`、catalog worker 已在消费 `SpapiCatalogItemsUpdate_<MP>`，再在 amz-offers-task-sender 派单机 config 的 `[live_dispatch] spapi_marketplaces` 里加上这些市场；反过来会让这些市场的检查一直卡在 pending。

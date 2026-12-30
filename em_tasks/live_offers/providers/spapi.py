@@ -386,7 +386,11 @@ class SpapiBatchOfferProvider(SpapiOfferProvider):
   """Bulk checks (em-ops building its product selection pool): nobody waits
   for them, there are thousands. getItemOffersBatch, up to 20 ASINs per
   request, each read like a getItemOffers answer. The results of a request are
-  returned together, after their offers were saved to the index."""
+  returned together, after their offers were saved to the index.
+
+  What was throttled or hit a server or network error is released. Any other
+  answer that says nothing about the offers would come again: it counts as an
+  attempt, or the oldest checks would take the places of a request for a day."""
 
   def __init__(self, products_api_factory: Callable[[str], Any], **options: Any):
     options.setdefault("pacer", GET_ITEM_OFFERS_BATCH_PACER)
@@ -423,8 +427,6 @@ class SpapiBatchOfferProvider(SpapiOfferProvider):
       except ProviderAuthError:
         raise
       except Exception as error:
-        # A request SP-API refuses is refused the next time too: that counts as
-        # an attempt. After a network or server error it is queued again.
         refused = 400 <= (_status_code(error) or 0) < 500
         result = OfferCheckResult.unknown if refused else OfferCheckResult.released
         message = f"{type(error).__name__}: {_message(error)}"
@@ -445,14 +447,18 @@ class SpapiBatchOfferProvider(SpapiOfferProvider):
     self, marketplace: str, asin: str, check_id: int, item: Mapping[str, Any] | None
   ) -> tuple[OfferCheckResult, dict[str, Any] | None]:
     if item is None:
-      return OfferCheckResult.released(check_id, "not in the getItemOffersBatch response"), None
+      return OfferCheckResult.unknown(check_id, "not in the getItemOffersBatch response"), None
     result = self.parse_item(check_id, item)
+    status = (item.get("status") or {}).get("statusCode") or 500
+    if result.release and status != 429 and status < 500:
+      result = OfferCheckResult.unknown(check_id, result.error)
     body = item.get("body") or {}
     payload = body.get("payload") if result.availability != ENDED else None
     return result, self._read_offers(marketplace, asin, result, payload=payload, errors=body.get("errors"))
 
   def _fetch(self, marketplace: str, asins: Sequence[str]) -> dict[str, Mapping[str, Any]]:
-    """The answer to each ASIN; the request is tried twice when throttled."""
+    """The answer to each ASIN. A throttled request is not tried again here:
+    the wait for the next one would hold up the live checks."""
     api = self.products_api_factory(marketplace)
     requests = [
       {
@@ -463,20 +469,17 @@ class SpapiBatchOfferProvider(SpapiOfferProvider):
       }
       for asin in asins
     ]
-    for attempt in (1, 2):
-      self.pacer.wait()
-      self.requests_made += 1
-      try:
-        response = api.get_item_offers_batch(requests)
-        break
-      except Exception as error:  # sp_api exceptions carry .code
-        code = _status_code(error)
-        if code == 403 or (code is None and type(error).__name__ == "AuthorizationError"):
-          raise ProviderAuthError(f"SP-API forbidden: {_message(error)}") from error
-        if code != 429:
-          raise
-        if attempt == 2:
-          raise ProviderThrottled(f"SP-API throttled: {_message(error)}") from error
+    self.pacer.wait()
+    self.requests_made += 1
+    try:
+      response = api.get_item_offers_batch(requests)
+    except Exception as error:  # sp_api exceptions carry .code
+      code = _status_code(error)
+      if code == 403 or (code is None and type(error).__name__ == "AuthorizationError"):
+        raise ProviderAuthError(f"SP-API forbidden: {_message(error)}") from error
+      if code == 429:
+        raise ProviderThrottled(f"SP-API throttled: {_message(error)}") from error
+      raise
     payload = getattr(response, "payload", response) or {}
     return {
       str(item["request"]["Asin"]).upper(): item

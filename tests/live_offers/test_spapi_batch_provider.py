@@ -77,14 +77,19 @@ def test_every_item_of_a_response_is_read_on_its_own():
     "B000000002": spapi_item("B000000002", payload=spapi_offers_payload("B000000002", [])),
     "B0BADBADBA": spapi_item("B0BADBADBA", status_code=400, errors=INVALID_ASIN_ERROR),
     "B000000004": spapi_item("B000000004", status_code=429, errors=THROTTLED_ERROR),
+    "B000000007": spapi_item("B000000007", status_code=500, errors=[{"code": "InternalFailure", "message": "error"}]),
+    "B000000008": spapi_item("B000000008", status_code=400, errors=[{"code": "InvalidInput", "message": "refused"}]),
+    "B000000009": spapi_item("B000000009", payload={"status": "Success"}),
   })
   service = OfferService()
   results = provider(api, service=service).check(
-    "US", checks("B000000001", "B000000002", "B0BADBADBA", "B000000004", "B000000005", "short"))
+    "US", checks("B000000001", "B000000002", "B0BADBADBA", "B000000004", "B000000005", "short",
+                 "B000000007", "B000000008", "B000000009"))
   by_id = {r.id: r for r in results}
-  assert [by_id[i].availability for i in range(1, 7)] == [IN_STOCK, OOS, ENDED, UNKNOWN, UNKNOWN, UNKNOWN]
-  # Throttled, and left out of the response: queued again. Not an ASIN: failed.
-  assert [bool(by_id[i].release) for i in (4, 5, 6)] == [True, True, False]
+  assert [by_id[i].availability for i in range(1, 10)] == [IN_STOCK, OOS, ENDED] + [UNKNOWN] * 6
+  # Throttled, and a server error: queued again. Left out of the response, not
+  # an ASIN, refused, without offer data: an attempt.
+  assert [i for i in range(4, 10) if by_id[i].release] == [4, 7]
   assert by_id[1].to_payload()["offers"][0]["price"] == 5.0
 
   # One save of what settled, with the documents of a refresh.
@@ -94,17 +99,35 @@ def test_every_item_of_a_response_is_read_on_its_own():
   assert rows["B0BADBADBA"]["errors"] == INVALID_ASIN_ERROR
 
 
-def test_a_throttled_request_is_tried_twice_then_the_rest_is_released():
-  names = asins(45)
-  throttled = SpApiError(429, "slow down", THROTTLED_ERROR)
-  api = BatchApi({a: in_stock_item(a) for a in names}, errors=[throttled])
-  assert {r.availability for r in provider(api).check("DE", checks(*names, marketplace="DE"))} == {IN_STOCK}
-  assert len(api.requests) == 4
-
-  api = BatchApi(errors=[throttled, throttled])
-  results = provider(api).check("DE", checks(*names, marketplace="DE"))
-  assert len(api.requests) == 2
+def test_a_throttled_request_releases_the_rest_at_once():
+  clock = Clock()
+  api = BatchApi(errors=[SpApiError(429, "slow down", THROTTLED_ERROR)])
+  results = provider(api, clock).check("DE", checks(*asins(45), marketplace="DE"))
+  assert len(api.requests) == 1 and clock.sleeps == []
   assert len(results) == 45 and all(r.release for r in results)
+
+
+def test_the_index_gets_the_documents_of_a_refresh():
+  items = {
+    "B000000001": spapi_item("B000000001", payload=spapi_offers_payload("B000000001", [
+      spapi_offer(5, 1.5, currency="EUR"),
+      spapi_offer(9, currency="EUR", availability_type="FUTURE_WITH_DATE", available_date="2027-02-01"),
+    ]), marketplace_id=DE),
+    "B000000002": spapi_item("B000000002", payload=spapi_offers_payload("B000000002", []), marketplace_id=DE),
+    "B0BADBADBA": spapi_item("B0BADBADBA", status_code=400, errors=INVALID_ASIN_ERROR, marketplace_id=DE),
+  }
+  for item in items.values():  # SP-API names the condition as it was asked for
+    item["request"]["ItemCondition"] = "new"
+  service, spapi = OfferService(), Spapi({})
+  spapi.get_products_api = lambda mp: BatchApi(items)
+  provider(BatchApi(items), service=service).check("DE", checks(*items, marketplace="DE"))
+  refreshed = spapi.get_item_offers_batch("de", list(items), "new")
+  [(_, saved, _, _)] = service.saved
+
+  def stored(row):  # save_item_offers sets the time itself
+    return {k: v for k, v in row.items() if k != "time"}
+
+  assert {a: stored(row) for a, row in saved.items()} == {a: stored(row) for a, row in refreshed.items()}
 
 
 def test_a_refused_request_counts_as_an_attempt_a_failed_one_does_not():
