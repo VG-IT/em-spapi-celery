@@ -10,6 +10,7 @@ post the results straight back to em-products. Nothing here talks to em-ops.
 
   SpapiSingleItemOfferUpdate_<MP>   live_offer_check_spapi(marketplace, [row]), priority 0
   SpapiCatalogItemsUpdate_<MP>      spapi_catalog_fill(marketplace, rows), priority 0
+  SpapiCatalogItemsUpdate_<MP>      spapi_catalog_search(marketplace, rows), priority 1
 
 Live offer checks have no queue of their own: each check is one message at
 priority 0 (the highest: the queue's base list) on the single-ASIN offer
@@ -39,11 +40,15 @@ Config (~/.em_celery/config.ini):
 
   [catalog_fill]             ; optional
   max_retries = 3            ; throttling retries before the rows are released
+
+  [catalog_search]           ; optional
+  pause_seconds = 1          ; between the pages of a keyword search
 """
 
 from celery.utils.log import get_task_logger
 
 from em_tasks.catalog_fill import build_processor as build_catalog_processor
+from em_tasks.catalog_search import build_processor as build_search_processor
 from em_tasks.live_offers import WorkerJob, build_processor
 from em_tasks.live_offers.recorder import OfferRecorder
 
@@ -56,6 +61,7 @@ logger = get_task_logger(__name__)
 
 LIVE_OFFER_CHECK_TASK = 'live_offer_check_spapi'
 CATALOG_FILL_TASK = 'spapi_catalog_fill'
+CATALOG_SEARCH_TASK = 'spapi_catalog_search'
 # Of the ES client that saves live checks. With the defaults (10 seconds, 3
 # retries) one save during an ES outage holds the queue for two minutes.
 OFFER_INDEX_CLIENT = {'timeout': 5, 'max_retries': 0}
@@ -97,6 +103,10 @@ def _build_offer_processor(task):
   return build_processor(task.cfg, spapi_products_api_factory=task.spapi.get_products_api, recorder=recorder)
 
 
+def _build_search_processor(task):
+  return build_search_processor(task.cfg, task.spapi, task.product_service)
+
+
 def _build_catalog_processor(task):
   return build_catalog_processor(task.cfg, task.spapi, task.product_service)
 
@@ -119,4 +129,14 @@ def spapi_catalog_fill(self, marketplace, rows):
   stats = _job(self, 'catalog', _build_catalog_processor, 'CatalogFill').run(
     lambda p: p.process(marketplace, rows, worker=build_worker_meta(self.request)), host=_host(self))
   logger.info('[CatalogFill] %s %s', marketplace, stats)
+  return stats
+
+
+# One keyword search (up to 50 pages) per message, after catalog fill
+# (priority 0) and ahead of the bulk refreshes (priority 9).
+@app.task(base=BaseTask, bind=True, name=CATALOG_SEARCH_TASK, acks_late=False, ignore_result=True)
+def spapi_catalog_search(self, marketplace, rows):
+  stats = _job(self, 'search', _build_search_processor, 'CatalogSearch').run(
+    lambda p: p.process(marketplace, rows), host=_host(self))
+  logger.info('[CatalogSearch] %s %s', marketplace, stats)
   return stats

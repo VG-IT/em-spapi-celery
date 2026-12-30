@@ -56,6 +56,8 @@ def test_task_names_and_options_match_the_dispatcher():
   fill = app.tasks['spapi_catalog_fill']
   assert (offer.acks_late, offer.ignore_result, offer.rate_limit) == (False, True, '30/m')
   assert (fill.acks_late, fill.ignore_result, fill.rate_limit) == (False, True, '1/s')
+  search = app.tasks['spapi_catalog_search']
+  assert (search.acks_late, search.ignore_result) == (False, True)
 
 
 def test_offer_check_uses_this_hosts_products_api():
