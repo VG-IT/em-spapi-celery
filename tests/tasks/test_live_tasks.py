@@ -12,10 +12,20 @@ from unittest import mock
 
 import pytest
 import requests
+from celery.signals import worker_ready
+from celery.utils.time import rate
+from kombu.utils.limits import TokenBucket
 
 from em_celery.tasks import live_tasks
-from em_celery.tasks.live_tasks import live_offer_check_spapi, spapi_catalog_fill, spapi_catalog_search
+from em_celery.tasks.live_tasks import (
+  bulk_offer_check_spapi,
+  live_offer_check_spapi,
+  spapi_catalog_fill,
+  spapi_catalog_search,
+)
+from em_celery.tasks.spapi_update_item_offers_task import spapi_update_item_offers
 from em_celery.worker import app
+from em_tasks.live_offers import build_processor
 from em_tasks.live_offers.models import ProviderAuthError
 from em_tasks.spapi import Spapi
 
@@ -60,6 +70,8 @@ def test_task_names_and_options_match_the_dispatcher():
   fill = app.tasks['spapi_catalog_fill']
   assert (offer.acks_late, offer.ignore_result, offer.rate_limit) == (False, True, '30/m')
   assert (fill.acks_late, fill.ignore_result, fill.rate_limit) == (False, True, '1/s')
+  bulk = app.tasks['bulk_offer_check_spapi']
+  assert (bulk.acks_late, bulk.ignore_result, bulk.rate_limit) == (True, True, '6/m')
   search = app.tasks['spapi_catalog_search']
   assert (search.acks_late, search.ignore_result) == (False, True)
 
@@ -72,7 +84,8 @@ def test_offer_check_uses_this_hosts_products_api():
   with mock.patch.object(live_tasks, 'build_processor', return_value=processor) as build:
     assert run(live_offer_check_spapi, self, 'UK', rows) == {'received': 1}
     run(live_offer_check_spapi, self, 'UK', rows)
-  build.assert_called_once_with(CFG, spapi_products_api_factory=self.spapi.get_products_api, recorder=mock.ANY)
+  build.assert_called_once_with(CFG, spapi_products_api_factory=self.spapi.get_products_api, recorder=mock.ANY,
+                                bulk=False)
   recorder = build.call_args.kwargs['recorder']
   assert recorder.convert == self.spapi.convert_item_offers
   config = {'offer_service': {'host': '127.0.0.1', 'port': 9200, 'user': '', 'password': ''}}
@@ -82,6 +95,30 @@ def test_offer_check_uses_this_hosts_products_api():
   assert service.esclient.transport.max_retries == 0
   assert service.esclient.transport.kwargs['timeout'] == 5
   processor.process.assert_called_with('spapi', rows, marketplace='UK')
+
+
+def test_bulk_checks_have_a_processor_of_their_own():
+  from em_tasks.live_offers.providers.spapi import SpapiBatchOfferProvider, SpapiOfferProvider
+
+  self = task_self()
+  built = []
+  with mock.patch.object(live_tasks, 'build_processor', side_effect=lambda *a, **k: built.append(build_processor(*a, **k)) or built[-1]):
+    run(live_offer_check_spapi, self, 'UK', [])
+    run(bulk_offer_check_spapi, self, 'UK', [])
+    run(bulk_offer_check_spapi, self, 'UK', [])
+  assert [type(p.providers['spapi']) for p in built] == [SpapiOfferProvider, SpapiBatchOfferProvider]
+
+
+def test_bulk_checks_and_bulk_refreshes_share_one_rate_limit():
+  # The buckets of a worker's consumer: one per task, until it is ready.
+  buckets = {name: TokenBucket(rate(task.rate_limit), capacity=1)
+             for name, task in app.tasks.items() if getattr(task, 'rate_limit', None)}
+  worker_ready.send(sender=mock.Mock(task_buckets=buckets))
+  assert buckets['bulk_offer_check_spapi'].can_consume()
+  assert not buckets[spapi_update_item_offers.name].can_consume()
+  assert 9 < buckets[spapi_update_item_offers.name].expected_time() <= 10
+  # The live checks have their own.
+  assert buckets['live_offer_check_spapi'].can_consume()
 
 
 def test_auth_error_alerts_and_stops_the_worker():

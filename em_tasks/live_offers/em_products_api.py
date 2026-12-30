@@ -151,9 +151,13 @@ class Client:
     limit: int = 100,
     worker: str | None = None,
     lease_seconds: int | None = None,
+    bulk: bool | None = None,
   ) -> list[dict[str, Any]]:
     """Claim pending live offer checks (lease: ``lease_seconds``, em-products
     default 600).
+
+    ``bulk``: only the bulk ones (nobody waits for them) or, False, only the
+    others; None claims both.
 
     Returns ``[{id, provider, marketplace, source, source_product_id,
     attempts}, ...]``.
@@ -162,6 +166,8 @@ class Client:
       raise ValueError("providers is required")
     body: dict[str, Any] = {"providers": list(providers), "limit": int(limit)}
     body.update(_claim_options(marketplaces, worker, lease_seconds))
+    if bulk is not None:
+      body["bulk"] = bool(bulk)
     response = self._request("POST", f"{OFFER_CHECKS_PATH}/claim", json_body=body)
     data = response.get("data", {}) if isinstance(response, dict) else {}
     return list(data.get("checks") or [])
@@ -211,15 +217,21 @@ class Client:
     limit: int = 100,
     worker: str | None = None,
     lease_seconds: int | None = None,
+    bulk: bool | None = None,
   ) -> list[dict[str, Any]]:
     """Claim pending catalog fetches (lease: ``lease_seconds``, em-products
     default 1800).
+
+    ``bulk``: only the bulk ones (nobody waits for them) or, False, only the
+    others; None claims both.
 
     Returns ``[{id, provider, marketplace, source, source_product_id,
     attempts}, ...]``.
     """
     body: dict[str, Any] = {"limit": int(limit)}
     body.update(_claim_options(marketplaces, worker, lease_seconds))
+    if bulk is not None:
+      body["bulk"] = bool(bulk)
     response = self._request("POST", f"{CATALOG_FETCHES_PATH}/claim", json_body=body)
     data = response.get("data", {}) if isinstance(response, dict) else {}
     return list(data.get("fetches") or [])

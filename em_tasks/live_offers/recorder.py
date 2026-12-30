@@ -88,6 +88,11 @@ class OfferRecorder:
 
   def save(self, marketplace: str, asin: str, row: Mapping[str, Any]) -> bool:
     """Writes the row to the offer index; False when it was not saved."""
+    return self.save_all(marketplace, {asin: row})
+
+  def save_all(self, marketplace: str, rows: Mapping[str, Mapping[str, Any]]) -> bool:
+    """Writes the rows, by ASIN, in one request."""
+    asins = ", ".join(rows)
     if self._paused_until is not None and self._clock() < self._paused_until:
       return False
     self._paused_until = None
@@ -95,12 +100,12 @@ class OfferRecorder:
       if self._offer_service is None:
         self._offer_service = self.build_offer_service()
       if self._offer_service.save_item_offers(
-        OFFER_TYPE, {asin: row}, marketplace.lower(), CONDITION
+        OFFER_TYPE, dict(rows), marketplace.lower(), CONDITION
       ):
         return True
-      logger.warning("[LiveOfferCheck] %s %s not saved to the offer index", marketplace, asin)
+      logger.warning("[LiveOfferCheck] %s %s not saved to the offer index", marketplace, asins)
     except Exception:
-      logger.exception("[LiveOfferCheck] saving %s %s to the offer index failed", marketplace, asin)
+      logger.exception("[LiveOfferCheck] saving %s %s to the offer index failed", marketplace, asins)
     logger.warning("[LiveOfferCheck] no saves to the offer index for %d seconds", self.pause_seconds)
     self._paused_until = self._clock() + self.pause_seconds
     # One refused login switches an EsService off for good: start anew.

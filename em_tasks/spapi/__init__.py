@@ -170,6 +170,9 @@ class Spapi():
 
     sp_products_api = self.get_products_api(marketplace)
 
+    # The getItemOffersBatch pacer of the process, shared with the bulk checks.
+    from em_tasks.live_offers.providers.spapi import GET_ITEM_OFFERS_BATCH_PACER
+
     offers = None
     now = datetime.now().strftime('%Y-%m-%dT%H:%M:%S')
     max_retries = 12
@@ -183,6 +186,7 @@ class Spapi():
             'MarketplaceId': marketplace_id,
             'ItemCondition': condition,
           })
+        GET_ITEM_OFFERS_BATCH_PACER.wait()
         responses = sp_products_api.get_item_offers_batch(requests)
 
         offers = self.sp_item_offer_batch_converter.convert(responses)

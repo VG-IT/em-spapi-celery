@@ -6,7 +6,8 @@ per marketplace and enqueues each on
 ``SpapiSingleItemOfferUpdate_<MP>`` at priority 0 → the offer worker on that
 marketplace's SP-API server runs
 ``LiveOfferCheckProcessor``, which checks them and posts normalized results
-back to em-products → em-ops reads them.
+back to em-products → em-ops reads them. Bulk checks (nobody waits for them)
+go to the same queue at priority 1, 20 per message and SP-API request.
 
 This project serves Amazon SP-API only; the dispatcher lives in em-celery.
 """
@@ -50,21 +51,22 @@ def build_processor(
   config: Mapping[str, Any],
   spapi_products_api_factory: Callable[[str], Any],
   recorder: Any = None,
+  bulk: bool = False,
 ) -> LiveOfferCheckProcessor:
   """Processor that checks SP-API rows with this deployment's ``[spapi]``
   credentials (``spapi_products_api_factory(marketplace)`` returns the
   products API). ``[live_offer_check] spapi_enabled = false`` switches it off:
   the rows are then released back to em-products. ``recorder``: see
-  ``SpapiOfferProvider``."""
-  from em_tasks.live_offers.providers.spapi import SpapiOfferProvider
+  ``SpapiOfferProvider``. ``bulk``: 20 rows per request
+  (``SpapiBatchOfferProvider``)."""
+  from em_tasks.live_offers.providers.spapi import SpapiBatchOfferProvider, SpapiOfferProvider
 
   settings = config.get("live_offer_check") or {}
 
   providers: dict[str, Any] = {}
   if _enabled(settings.get("spapi_enabled", "true")):
-    providers["spapi"] = SpapiOfferProvider(
-      spapi_products_api_factory, recorder=recorder
-    )
+    provider = SpapiBatchOfferProvider if bulk else SpapiOfferProvider
+    providers["spapi"] = provider(spapi_products_api_factory, recorder=recorder)
   return LiveOfferCheckProcessor(build_client(config), providers)
 
 
